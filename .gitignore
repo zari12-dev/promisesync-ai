@@ -1,0 +1,25 @@
+@'
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+.vercel/
+
+# OS and editor
+.DS_Store
+Thumbs.db
+.vscode/
+*.log
+'@ | Set-Content -Path .gitignore -Encoding ascii
