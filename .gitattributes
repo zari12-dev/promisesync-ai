@@ -1,0 +1,11 @@
+# Let Git handle line endings for normal text files
+* text=auto
+
+# Binary files: never change a single byte
+*.pdf binary
+*.png binary
+*.jpg binary
+
+# Sample data: keep exactly as written
+*.csv text eol=lf
+*.vtt text eol=lf
