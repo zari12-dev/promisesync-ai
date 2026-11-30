@@ -1,0 +1,4 @@
+po_number,vendor,item,quantity,unit_price,total_amount,status,created_date
+PO-104,Acme Wholesale Supply,Widget A (Standard),100,10.00,1000.00,Open,2026-10-28
+PO-111,Brightline Packaging,Corrugated Box Large,420,10.00,4200.00,Open,2026-10-30
+PO-120,Delta Freight Co,Freight services Q4 (1 lot),1,1250.00,1250.00,Open,2026-11-02
