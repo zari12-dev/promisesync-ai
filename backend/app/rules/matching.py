@@ -97,3 +97,25 @@ def match_invoice(
 
     # 6. Everything matches
     return result(InvoiceStatus.VERIFIED)
+
+
+
+# ---------- Decisions ----------
+
+def needs_signoff(invoice: Invoice) -> bool:
+    """A person must tick sign-off above $5,000 or below 90% confidence."""
+    return invoice.total_due > SIGNOFF_AMOUNT or invoice.extraction_confidence < MIN_CONFIDENCE
+
+
+def call_note_is_valid(note: str) -> bool:
+    """At least 10 characters after trimming spaces."""
+    return len(note.strip()) >= MIN_CALL_NOTE
+
+
+def allowed_action(status: InvoiceStatus) -> DecisionAction | None:
+    """Which decision a status allows. Verified and resolved need none."""
+    if status == InvoiceStatus.OVERBILLED:
+        return DecisionAction.APPROVE_SHORT_PAY
+    if status == InvoiceStatus.PENDING_REVIEW:
+        return DecisionAction.CONFIRM_MATCH
+    return None
