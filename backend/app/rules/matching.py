@@ -56,3 +56,44 @@ def variance(invoiced: Decimal, expected: Decimal) -> Decimal:
     if abs(diff) <= TOLERANCE:
         return Decimal("0.00")
     return diff
+
+
+
+# ---------- Status ----------
+
+def match_invoice(
+    invoice: Invoice, po: PurchaseOrder | None, deals: list[Deal]
+) -> MatchResult:
+    """Give the invoice a status. The first rule that matches wins."""
+    # 1. No PO found
+    if po is None:
+        return MatchResult(
+            status=InvoiceStatus.PENDING_REVIEW, reason_code=ReasonCode.PO_NOT_FOUND
+        )
+
+    expected = expected_amount(po, deals)
+    diff = variance(invoice.total_due, expected)
+
+    def result(status, code=None):
+        return MatchResult(
+            status=status, reason_code=code, expected_amount=expected, variance=diff
+        )
+
+    # 2. Billed more than agreed
+    if diff > 0:
+        return result(InvoiceStatus.OVERBILLED, ReasonCode.OVERBILLED)
+
+    # 3. A deal exists but was not confirmed by both sides
+    if any(not deal_is_applicable(d) for d in deals):
+        return result(InvoiceStatus.PENDING_REVIEW, ReasonCode.UNCONFIRMED_DEAL)
+
+    # 4. The PDF was not read clearly enough
+    if invoice.extraction_confidence < MIN_CONFIDENCE:
+        return result(InvoiceStatus.PENDING_REVIEW, ReasonCode.LOW_CONFIDENCE)
+
+    # 5. Billed less than agreed
+    if diff < 0:
+        return result(InvoiceStatus.PENDING_REVIEW, ReasonCode.UNDERBILLED)
+
+    # 6. Everything matches
+    return result(InvoiceStatus.VERIFIED)
