@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+import secrets
+
 from app.core.security import (
     hash_password,
     hash_token,
@@ -12,6 +14,7 @@ from app.core.security import (
     session_expiry,
     verify_password,
 )
+from app.models.organisation import OrganisationRecord
 from app.models.user import UserRecord, UserSessionRecord
 
 
@@ -26,9 +29,35 @@ def find_by_email(session: Session, email: str) -> UserRecord | None:
     )
 
 
-def create_user(session: Session, email: str, full_name: str, password: str) -> UserRecord:
-    """Make an account. The caller checks for a duplicate email first."""
+def new_invite_code() -> str:
+    """Short, unguessable, and safe to paste into a chat message."""
+    return secrets.token_urlsafe(9)
+
+
+def create_organisation(session: Session, name: str) -> OrganisationRecord:
+    """Start a new workspace. Its books begin empty."""
+    org = OrganisationRecord(name=name.strip(), invite_code=new_invite_code())
+    session.add(org)
+    session.flush()
+    return org
+
+
+def find_by_invite_code(session: Session, code: str) -> OrganisationRecord | None:
+    """The organisation an invite code belongs to, if any."""
+    cleaned = (code or '').strip()
+    if not cleaned:
+        return None
+    return session.scalar(
+        select(OrganisationRecord).where(OrganisationRecord.invite_code == cleaned)
+    )
+
+
+def create_user(
+    session: Session, org_id: int, email: str, full_name: str, password: str
+) -> UserRecord:
+    """Make an account inside an organisation."""
     user = UserRecord(
+        org_id=org_id,
         email=normalise_email(email),
         full_name=full_name.strip(),
         password_hash=hash_password(password),

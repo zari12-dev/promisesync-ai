@@ -18,10 +18,14 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
+  const [orgName, setOrgName] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
+  const [joining, setJoining] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const passwordShort = signup && password.length > 0 && password.length < MIN_PASSWORD;
+  const orgMissing = signup && (joining ? !inviteCode.trim() : !orgName.trim());
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -29,7 +33,15 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
     setError(null);
     try {
       const user = signup
-        ? await api.signup({ email, full_name: fullName, password })
+        ? await api.signup({
+            email,
+            full_name: fullName,
+            password,
+            // One or the other: a new workspace, or a colleague's existing one
+            ...(joining
+              ? { invite_code: inviteCode.trim() }
+              : { organisation_name: orgName.trim() }),
+          })
         : await api.login({ email, password });
       setUser(user);
       router.replace("/");
@@ -72,6 +84,54 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
               placeholder="As it should appear on decisions"
               required
             />
+          </div>
+        ) : null}
+
+        {signup ? (
+          <div className="mb-4">
+            <div className="flex items-center justify-between gap-3 mb-1.5">
+              <span className="label !mb-0">
+                {joining ? "Invite code" : "Organisation"}
+              </span>
+              <button
+                type="button"
+                className="text-[13px] text-teal bg-transparent border-0 p-0 cursor-pointer hover:underline"
+                onClick={() => setJoining((value) => !value)}
+              >
+                {joining ? "Start a new one instead" : "I have an invite code"}
+              </button>
+            </div>
+
+            {joining ? (
+              <>
+                <input
+                  id="invite-code"
+                  className="field"
+                  value={inviteCode}
+                  onChange={(event) => setInviteCode(event.target.value)}
+                  placeholder="Paste the code a colleague sent you"
+                  required
+                />
+                <p className="text-[13px] text-mute m-0 mt-1.5">
+                  You will join their workspace and see the same invoices.
+                </p>
+              </>
+            ) : (
+              <>
+                <input
+                  id="organisation-name"
+                  className="field"
+                  value={orgName}
+                  onChange={(event) => setOrgName(event.target.value)}
+                  placeholder="Your company name"
+                  autoComplete="organization"
+                  required
+                />
+                <p className="text-[13px] text-mute m-0 mt-1.5">
+                  A new, empty workspace. Only people you invite can see it.
+                </p>
+              </>
+            )}
           </div>
         ) : null}
 
@@ -119,7 +179,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
         <button
           type="submit"
           className="btn btn-primary w-full mt-5"
-          disabled={busy || passwordShort}
+          disabled={busy || passwordShort || orgMissing}
         >
           {busy ? "Just a moment…" : signup ? "Create account" : "Sign in"}
         </button>

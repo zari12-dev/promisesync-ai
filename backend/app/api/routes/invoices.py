@@ -35,10 +35,14 @@ STATUS_ORDER = {
 }
 
 
-def _load(session: Session, invoice_number: str) -> InvoiceRecord:
+def _load(session: Session, org_id: int, invoice_number: str) -> InvoiceRecord:
+    """This organisation's invoice, or 404. Never another organisation's."""
     record = session.scalar(
         select(InvoiceRecord)
-        .where(InvoiceRecord.invoice_number == invoice_number)
+        .where(
+            InvoiceRecord.org_id == org_id,
+            InvoiceRecord.invoice_number == invoice_number,
+        )
         .options(selectinload(InvoiceRecord.lines), selectinload(InvoiceRecord.decision))
     )
     if record is None:
@@ -51,9 +55,14 @@ def list_invoices(
     status: InvoiceStatus | None = Query(default=None, description="Filter by status"),
     q: str | None = Query(default=None, description="Search invoice, vendor or PO"),
     session: Session = Depends(get_session),
+    user: UserRecord = Depends(current_user),
 ) -> list[InvoiceSummary]:
-    """Every invoice, worst status first."""
-    statement = select(InvoiceRecord).options(selectinload(InvoiceRecord.decision))
+    """Every invoice in your organisation, worst status first."""
+    statement = (
+        select(InvoiceRecord)
+        .where(InvoiceRecord.org_id == user.org_id)
+        .options(selectinload(InvoiceRecord.decision))
+    )
 
     if status is not None:
         statement = statement.where(InvoiceRecord.status == status.value)
@@ -74,17 +83,27 @@ def list_invoices(
 
 
 @router.get("/{invoice_number}", response_model=InvoiceDetail)
-def get_invoice(invoice_number: str, session: Session = Depends(get_session)) -> InvoiceDetail:
+def get_invoice(
+    invoice_number: str,
+    session: Session = Depends(get_session),
+    user: UserRecord = Depends(current_user),
+) -> InvoiceDetail:
     """One invoice with its PO, its deals and the arithmetic behind its status."""
-    record = _load(session, invoice_number)
+    record = _load(session, user.org_id, invoice_number)
 
     po_record = session.scalar(
-        select(PurchaseOrderRecord).where(PurchaseOrderRecord.po_number == record.po_number)
+        select(PurchaseOrderRecord).where(
+            PurchaseOrderRecord.org_id == user.org_id,
+            PurchaseOrderRecord.po_number == record.po_number,
+        )
     )
     deal_records = list(
         session.scalars(
             select(DealRecord)
-            .where(DealRecord.po_number == record.po_number)
+            .where(
+                DealRecord.org_id == user.org_id,
+                DealRecord.po_number == record.po_number,
+            )
             .order_by(DealRecord.meeting_at, DealRecord.id)
         )
     )
@@ -99,7 +118,7 @@ def record_decision(
     user: UserRecord = Depends(current_user),
 ) -> InvoiceDetail:
     """Record the reviewer's decision. One per invoice, and it is final."""
-    record = _load(session, invoice_number)
+    record = _load(session, user.org_id, invoice_number)
 
     if record.decision is not None:
         raise api_error(
@@ -146,6 +165,7 @@ def record_decision(
 
     session.add(
         DecisionRecord(
+            org_id=user.org_id,
             invoice_id=record.id,
             action=body.action.value,
             call_note=body.call_note.strip(),
@@ -163,6 +183,7 @@ def record_decision(
 
     log_event(
         session,
+        user.org_id,
         AuditEventType.DECISION_RECORDED,
         f"{decided_by} chose {body.action.value.replace('_', ' ')} for {invoice_number}.",
         invoice_number=invoice_number,
@@ -178,6 +199,7 @@ def record_decision(
     )
     log_event(
         session,
+        user.org_id,
         AuditEventType.STATUS_CHANGED,
         f"{invoice_number} moved from {from_status.value} to resolved.",
         invoice_number=invoice_number,
@@ -194,4 +216,4 @@ def record_decision(
     # the review page is told no decision was recorded.
     session.expire_all()
 
-    return get_invoice(invoice_number, session)
+    return get_invoice(invoice_number, session, user)

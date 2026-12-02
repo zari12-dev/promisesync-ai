@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
 
 const NAV = [
@@ -44,6 +45,32 @@ function initials(name: string): string {
     .join("");
 }
 
+/** Hands over the code a colleague needs to join this organisation. */
+function InviteButton({ code }: { code: string }) {
+  const [copied, setCopied] = useState(false);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      window.prompt("Copy this invite code:", code);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      className="btn btn-sm"
+      onClick={() => void copy()}
+      title="Share this code so a colleague can join your organisation"
+    >
+      {copied ? "Code copied" : "Invite a colleague"}
+    </button>
+  );
+}
+
 export function Chrome({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { user, signOut } = useAuth();
@@ -67,6 +94,12 @@ export function Chrome({ children }: { children: React.ReactNode }) {
             <Mark className="w-[26px] h-[26px]" />
             PromiseSync AI
           </Link>
+
+          {user ? (
+            <span className="text-[14px] text-mute border-l border-rule pl-4 hidden md:block">
+              {user.organisation_name}
+            </span>
+          ) : null}
 
           <nav className="flex items-center gap-1 flex-wrap" aria-label="Main">
             {NAV.map((item) => {
@@ -100,6 +133,7 @@ export function Chrome({ children }: { children: React.ReactNode }) {
                 <span className="block font-medium">{user.full_name}</span>
                 <span className="block text-mute text-[13px]">{user.email}</span>
               </span>
+              <InviteButton code={user.organisation_invite_code} />
               <button type="button" className="btn btn-sm" onClick={() => void signOut()}>
                 Sign out
               </button>

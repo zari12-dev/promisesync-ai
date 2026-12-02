@@ -4,6 +4,7 @@ from app.models.audit_event import AuditEventRecord
 from app.models.deal import DealRecord
 from app.models.decision import DecisionRecord
 from app.models.invoice import InvoiceLineRecord, InvoiceRecord
+from app.models.organisation import OrganisationRecord
 from app.models.purchase_order import PurchaseOrderRecord
 from app.models.user import UserRecord, UserSessionRecord
 
@@ -13,6 +14,7 @@ __all__ = [
     "DecisionRecord",
     "InvoiceLineRecord",
     "InvoiceRecord",
+    "OrganisationRecord",
     "PurchaseOrderRecord",
     "UserRecord",
     "UserSessionRecord",

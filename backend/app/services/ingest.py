@@ -43,6 +43,7 @@ def kind_of(filename: str) -> str:
 
 def log_event(
     session: Session,
+    org_id: int,
     event_type: AuditEventType,
     message: str,
     *,
@@ -54,6 +55,7 @@ def log_event(
     """Add one line to the audit trail. Rows are only ever added."""
     session.add(
         AuditEventRecord(
+            org_id=org_id,
             event_type=event_type.value,
             invoice_number=invoice_number,
             po_number=po_number,
@@ -66,7 +68,9 @@ def log_event(
 
 # ---------- purchase orders ----------
 
-def save_purchase_orders(session: Session, content: bytes, filename: str) -> FileReport:
+def save_purchase_orders(
+    session: Session, org_id: int, content: bytes, filename: str
+) -> FileReport:
     """Read an ERP CSV export and save every row. Existing POs are updated."""
     result = parse_po_csv(content)
 
@@ -83,11 +87,15 @@ def save_purchase_orders(session: Session, content: bytes, filename: str) -> Fil
     saved, updated = [], []
     for po in result.purchase_orders:
         existing = session.scalar(
-            select(PurchaseOrderRecord).where(PurchaseOrderRecord.po_number == po.po_number)
+            select(PurchaseOrderRecord).where(
+                PurchaseOrderRecord.org_id == org_id,
+                PurchaseOrderRecord.po_number == po.po_number,
+            )
         )
         if existing is None:
             session.add(
                 PurchaseOrderRecord(
+                    org_id=org_id,
                     po_number=po.po_number,
                     vendor=po.vendor,
                     item=po.item,
@@ -113,6 +121,7 @@ def save_purchase_orders(session: Session, content: bytes, filename: str) -> Fil
     numbers = saved + updated
     log_event(
         session,
+        org_id,
         AuditEventType.DOCUMENT_UPLOADED,
         f"Purchase order export {filename} read: {len(saved)} new, {len(updated)} updated.",
         details={"file": filename, "po_numbers": ", ".join(numbers)},
@@ -130,7 +139,7 @@ def save_purchase_orders(session: Session, content: bytes, filename: str) -> Fil
 
 # ---------- transcripts and the deals inside them ----------
 
-def save_deals(session: Session, content: bytes, filename: str) -> FileReport:
+def save_deals(session: Session, org_id: int, content: bytes, filename: str) -> FileReport:
     """Read a Teams or Zoom transcript and save the deals found in it."""
     transcript = parse_transcript(content, filename)
     if not transcript.ok:
@@ -160,6 +169,7 @@ def save_deals(session: Session, content: bytes, filename: str) -> FileReport:
     for deal in deals:
         already = session.scalar(
             select(DealRecord).where(
+                DealRecord.org_id == org_id,
                 DealRecord.source_file == deal.source_file,
                 DealRecord.deal_type == deal.deal_type.value,
                 DealRecord.quote == deal.quote,
@@ -169,6 +179,7 @@ def save_deals(session: Session, content: bytes, filename: str) -> FileReport:
             continue
         session.add(
             DealRecord(
+                org_id=org_id,
                 po_number=deal.po_number,
                 source=deal.source.value,
                 source_file=deal.source_file,
@@ -188,6 +199,7 @@ def save_deals(session: Session, content: bytes, filename: str) -> FileReport:
         added += 1
         log_event(
             session,
+            org_id,
             AuditEventType.DEAL_EXTRACTED,
             f"{deal.deal_type.value.replace('_', ' ').title()} found in {filename}, "
             f"said by {deal.supplier_speaker}.",
@@ -204,6 +216,7 @@ def save_deals(session: Session, content: bytes, filename: str) -> FileReport:
     session.flush()
     log_event(
         session,
+        org_id,
         AuditEventType.DOCUMENT_UPLOADED,
         f"Transcript {filename} read ({transcript.source.value} call, "
         f"{len(transcript.lines)} lines).",
@@ -231,7 +244,7 @@ def save_deals(session: Session, content: bytes, filename: str) -> FileReport:
 
 # ---------- invoices ----------
 
-def save_invoice(session: Session, content: bytes, filename: str) -> FileReport:
+def save_invoice(session: Session, org_id: int, content: bytes, filename: str) -> FileReport:
     """Read a supplier PDF invoice and save it with its lines."""
     result = parse_invoice_pdf(content, filename)
 
@@ -259,7 +272,11 @@ def save_invoice(session: Session, content: bytes, filename: str) -> FileReport:
     invoice = result.invoice
     file_hash = hashlib.sha256(content).hexdigest()
 
-    same_file = session.scalar(select(InvoiceRecord).where(InvoiceRecord.file_hash == file_hash))
+    same_file = session.scalar(
+        select(InvoiceRecord).where(
+            InvoiceRecord.org_id == org_id, InvoiceRecord.file_hash == file_hash
+        )
+    )
     if same_file is not None:
         return FileReport(
             filename=filename,
@@ -273,7 +290,10 @@ def save_invoice(session: Session, content: bytes, filename: str) -> FileReport:
         )
 
     record = session.scalar(
-        select(InvoiceRecord).where(InvoiceRecord.invoice_number == invoice.invoice_number)
+        select(InvoiceRecord).where(
+            InvoiceRecord.org_id == org_id,
+            InvoiceRecord.invoice_number == invoice.invoice_number,
+        )
     )
     replaced = record is not None
 
@@ -290,7 +310,7 @@ def save_invoice(session: Session, content: bytes, filename: str) -> FileReport:
         )
 
     if record is None:
-        record = InvoiceRecord(invoice_number=invoice.invoice_number)
+        record = InvoiceRecord(org_id=org_id, invoice_number=invoice.invoice_number)
         session.add(record)
 
     record.vendor = invoice.vendor
@@ -323,6 +343,7 @@ def save_invoice(session: Session, content: bytes, filename: str) -> FileReport:
     session.flush()
     log_event(
         session,
+        org_id,
         AuditEventType.DOCUMENT_UPLOADED,
         f"Invoice {invoice.invoice_number} read from {filename}"
         + (" (replacing the earlier upload)." if replaced else "."),
@@ -358,10 +379,18 @@ def recompute_match(session: Session, record: InvoiceRecord) -> None:
         return
 
     po_record = session.scalar(
-        select(PurchaseOrderRecord).where(PurchaseOrderRecord.po_number == record.po_number)
+        select(PurchaseOrderRecord).where(
+            PurchaseOrderRecord.org_id == record.org_id,
+            PurchaseOrderRecord.po_number == record.po_number,
+        )
     )
     deal_records = list(
-        session.scalars(select(DealRecord).where(DealRecord.po_number == record.po_number))
+        session.scalars(
+            select(DealRecord).where(
+                DealRecord.org_id == record.org_id,
+                DealRecord.po_number == record.po_number,
+            )
+        )
     )
 
     was = record.status
@@ -379,6 +408,7 @@ def recompute_match(session: Session, record: InvoiceRecord) -> None:
     reason = f" ({result.reason_code.value})" if result.reason_code else ""
     log_event(
         session,
+        record.org_id,
         AuditEventType.MATCH_COMPUTED,
         f"{record.invoice_number} checked against {record.po_number}: "
         f"{result.status.value}{reason}.",
@@ -396,6 +426,7 @@ def recompute_match(session: Session, record: InvoiceRecord) -> None:
     if was and was != record.status:
         log_event(
             session,
+            record.org_id,
             AuditEventType.STATUS_CHANGED,
             f"{record.invoice_number} moved from {was} to {record.status}.",
             invoice_number=record.invoice_number,
@@ -404,12 +435,17 @@ def recompute_match(session: Session, record: InvoiceRecord) -> None:
         )
 
 
-def rematch_for_po_numbers(session: Session, po_numbers: set[str]) -> list[str]:
-    """Re-run matching for every invoice attached to any of these POs."""
+def rematch_for_po_numbers(session: Session, org_id: int, po_numbers: set[str]) -> list[str]:
+    """Re-run matching for every invoice of this organisation attached to these POs."""
     if not po_numbers:
         return []
     records = list(
-        session.scalars(select(InvoiceRecord).where(InvoiceRecord.po_number.in_(po_numbers)))
+        session.scalars(
+            select(InvoiceRecord).where(
+                InvoiceRecord.org_id == org_id,
+                InvoiceRecord.po_number.in_(po_numbers),
+            )
+        )
     )
     for record in records:
         recompute_match(session, record)
@@ -418,7 +454,9 @@ def rematch_for_po_numbers(session: Session, po_numbers: set[str]) -> list[str]:
 
 # ---------- the whole upload ----------
 
-def ingest_files(session: Session, files: list[tuple[str, bytes]]) -> UploadResponse:
+def ingest_files(
+    session: Session, org_id: int, files: list[tuple[str, bytes]]
+) -> UploadResponse:
     """Save every uploaded file, then re-match every invoice it could affect."""
     ordered = sorted(files, key=lambda f: KIND_ORDER[kind_of(f[0])])
 
@@ -428,11 +466,11 @@ def ingest_files(session: Session, files: list[tuple[str, bytes]]) -> UploadResp
     for filename, content in ordered:
         kind = kind_of(filename)
         if kind == "purchase_orders":
-            report = save_purchase_orders(session, content, filename)
+            report = save_purchase_orders(session, org_id, content, filename)
         elif kind == "transcript":
-            report = save_deals(session, content, filename)
+            report = save_deals(session, org_id, content, filename)
         elif kind == "invoice":
-            report = save_invoice(session, content, filename)
+            report = save_invoice(session, org_id, content, filename)
         else:
             report = FileReport(
                 filename=filename,
@@ -447,14 +485,17 @@ def ingest_files(session: Session, files: list[tuple[str, bytes]]) -> UploadResp
         if report.ok:
             touched_pos.update(report.po_numbers)
 
-    touched_invoices = rematch_for_po_numbers(session, touched_pos)
+    touched_invoices = rematch_for_po_numbers(session, org_id, touched_pos)
     session.commit()
 
     # Report the status each invoice ended up with
     by_number = {
         r.invoice_number: r
         for r in session.scalars(
-            select(InvoiceRecord).where(InvoiceRecord.invoice_number.in_(touched_invoices))
+            select(InvoiceRecord).where(
+                InvoiceRecord.org_id == org_id,
+                InvoiceRecord.invoice_number.in_(touched_invoices),
+            )
         )
     } if touched_invoices else {}
 

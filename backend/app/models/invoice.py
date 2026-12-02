@@ -1,7 +1,15 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String, func
+from sqlalchemy import (
+    Date,
+    DateTime,
+    ForeignKey,
+    Numeric,
+    String,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -11,9 +19,16 @@ class InvoiceRecord(Base):
     """One supplier PDF invoice, with its latest match result."""
 
     __tablename__ = "invoices"
+    __table_args__ = (
+        # Scoped per organisation: two customers may both receive an INV-2281,
+        # and the same PDF may legitimately exist in two different workspaces
+        UniqueConstraint("org_id", "invoice_number", name="uq_invoice_org_number"),
+        UniqueConstraint("org_id", "file_hash", name="uq_invoice_org_file"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    invoice_number: Mapped[str] = mapped_column(String(50), unique=True, index=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organisations.id"), index=True)
+    invoice_number: Mapped[str] = mapped_column(String(50), index=True)
     vendor: Mapped[str] = mapped_column(String(200))
     po_number: Mapped[str] = mapped_column(String(50), index=True)
     invoice_date: Mapped[date] = mapped_column(Date)
@@ -23,7 +38,7 @@ class InvoiceRecord(Base):
     total_due: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     payment_terms: Mapped[str | None] = mapped_column(String(100))
     source_file: Mapped[str] = mapped_column(String(300))
-    file_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    file_hash: Mapped[str] = mapped_column(String(64))
     extraction_confidence: Mapped[float]
 
     # Latest result of the matching rules

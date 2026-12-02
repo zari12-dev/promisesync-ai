@@ -12,6 +12,7 @@ from app.models.deal import DealRecord
 from app.models.decision import DecisionRecord
 from app.models.invoice import InvoiceRecord
 from app.models.purchase_order import PurchaseOrderRecord
+from app.models.user import UserRecord
 from app.schemas.api import DashboardStats
 from app.schemas.common import InvoiceStatus
 from app.schemas.decision import DecisionAction
@@ -27,23 +28,35 @@ def _money(value) -> Decimal:
 
 
 @router.get("/stats", response_model=DashboardStats)
-def dashboard_stats(session: Session = Depends(get_session)) -> DashboardStats:
-    """Counts and money totals for the dashboard."""
+def dashboard_stats(
+    session: Session = Depends(get_session),
+    user: UserRecord = Depends(current_user),
+) -> DashboardStats:
+    """Counts and money totals for your organisation."""
+    org = user.org_id
     counts = dict(
         session.execute(
-            select(InvoiceRecord.status, func.count()).group_by(InvoiceRecord.status)
+            select(InvoiceRecord.status, func.count())
+            .where(InvoiceRecord.org_id == org)
+            .group_by(InvoiceRecord.status)
         ).all()
     )
 
     overbilled_amount = session.scalar(
         select(func.coalesce(func.sum(InvoiceRecord.variance), 0)).where(
-            InvoiceRecord.status == InvoiceStatus.OVERBILLED.value
+            InvoiceRecord.org_id == org,
+            InvoiceRecord.status == InvoiceStatus.OVERBILLED.value,
         )
     )
-    total_billed = session.scalar(select(func.coalesce(func.sum(InvoiceRecord.total_due), 0)))
+    total_billed = session.scalar(
+        select(func.coalesce(func.sum(InvoiceRecord.total_due), 0)).where(
+            InvoiceRecord.org_id == org
+        )
+    )
     recovered = session.scalar(
         select(func.coalesce(func.sum(DecisionRecord.variance), 0)).where(
-            DecisionRecord.action == DecisionAction.APPROVE_SHORT_PAY.value
+            DecisionRecord.org_id == org,
+            DecisionRecord.action == DecisionAction.APPROVE_SHORT_PAY.value,
         )
     )
 
@@ -57,8 +70,16 @@ def dashboard_stats(session: Session = Depends(get_session)) -> DashboardStats:
         verified=counts.get(InvoiceStatus.VERIFIED.value, 0),
         resolved=counts.get(InvoiceStatus.RESOLVED.value, 0),
         open_reviews=overbilled + pending,
-        purchase_orders=session.scalar(select(func.count()).select_from(PurchaseOrderRecord)) or 0,
-        deals=session.scalar(select(func.count()).select_from(DealRecord)) or 0,
+        purchase_orders=session.scalar(
+            select(func.count())
+            .select_from(PurchaseOrderRecord)
+            .where(PurchaseOrderRecord.org_id == org)
+        )
+        or 0,
+        deals=session.scalar(
+            select(func.count()).select_from(DealRecord).where(DealRecord.org_id == org)
+        )
+        or 0,
         total_billed=_money(total_billed),
         overbilled_amount=_money(overbilled_amount),
         recovered_amount=_money(recovered),
