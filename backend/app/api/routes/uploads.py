@@ -7,6 +7,7 @@ from app.api.deps import current_user
 from app.api.errors import ERROR_RESPONSES, api_error
 from app.core.config import settings
 from app.core.database import get_session
+from app.models.user import UserRecord
 from app.schemas.api import FileReport, UploadResponse
 from app.services.ingest import ingest_files
 
@@ -22,6 +23,7 @@ router = APIRouter(
 async def upload_documents(
     files: list[UploadFile] = File(..., description=".csv, .pdf or .vtt files"),
     session: Session = Depends(get_session),
+    user: UserRecord = Depends(current_user),
 ) -> UploadResponse:
     """Read every uploaded file through its parser, save it, then re-match.
 
@@ -67,6 +69,6 @@ async def upload_documents(
     if not payload:
         return UploadResponse(reports=oversize, invoices_touched=[])
 
-    response = ingest_files(session, payload)
+    response = ingest_files(session, user.org_id, payload)
     response.reports = oversize + response.reports
     return response

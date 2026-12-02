@@ -34,11 +34,15 @@ def set_session_cookie(response: Response, token: str) -> None:
 
 
 def as_user_out(user: UserRecord) -> UserOut:
+    org = user.organisation
     return UserOut(
         id=user.id,
         email=user.email,
         full_name=user.full_name,
         created_at=user.created_at,
+        organisation_id=org.id,
+        organisation_name=org.name,
+        organisation_invite_code=org.invite_code,
     )
 
 
@@ -50,6 +54,9 @@ def signup(
 ) -> UserOut:
     """Create an account and sign straight in.
 
+    Naming an organisation starts a new, empty workspace. Giving an invite code
+    joins the colleague's workspace instead, and their books appear at once.
+
     Signup is open: anyone who can reach this API can register. That is fine
     while the app runs on localhost, but it MUST be closed before deployment —
     every decision this system records is attributed to a user.
@@ -57,7 +64,14 @@ def signup(
     if auth.find_by_email(session, body.email) is not None:
         raise api_error(409, "EMAIL_TAKEN", "That email already has an account.")
 
-    user = auth.create_user(session, body.email, body.full_name, body.password)
+    if body.invite_code:
+        org = auth.find_by_invite_code(session, body.invite_code)
+        if org is None:
+            raise api_error(404, "INVALID_INVITE_CODE", "That invite code is not valid.")
+    else:
+        org = auth.create_organisation(session, body.organisation_name or "")
+
+    user = auth.create_user(session, org.id, body.email, body.full_name, body.password)
     token = auth.start_session(session, user)
     session.commit()
 
