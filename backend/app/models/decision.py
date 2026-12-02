@@ -13,6 +13,7 @@ class DecisionRecord(Base):
     __tablename__ = "decisions"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organisations.id"), index=True)
     invoice_id: Mapped[int] = mapped_column(ForeignKey("invoices.id"), unique=True)
     action: Mapped[str] = mapped_column(String(30))
     call_note: Mapped[str] = mapped_column(Text)

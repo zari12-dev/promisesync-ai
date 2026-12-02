@@ -14,6 +14,7 @@ class UserRecord(Base):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organisations.id"), index=True)
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
     full_name: Mapped[str] = mapped_column(String(200))
     password_hash: Mapped[str] = mapped_column(String(255))
@@ -22,6 +23,7 @@ class UserRecord(Base):
         DateTime(timezone=True), server_default=func.now()
     )
 
+    organisation: Mapped["OrganisationRecord"] = relationship(back_populates="users")
     sessions: Mapped[list["UserSessionRecord"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )

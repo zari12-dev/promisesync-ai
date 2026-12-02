@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import DateTime, Numeric, String, Text, UniqueConstraint, func
+from sqlalchemy import DateTime, ForeignKey, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -13,10 +13,13 @@ class DealRecord(Base):
     __tablename__ = "deals"
     __table_args__ = (
         # The same deal from the same file is never saved twice
-        UniqueConstraint("source_file", "deal_type", "quote", name="uq_deal_source_type_quote"),
+        UniqueConstraint(
+            "org_id", "source_file", "deal_type", "quote", name="uq_deal_org_source_type_quote"
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organisations.id"), index=True)
     po_number: Mapped[str] = mapped_column(String(50), index=True)
     source: Mapped[str] = mapped_column(String(20))
     source_file: Mapped[str] = mapped_column(String(300))
