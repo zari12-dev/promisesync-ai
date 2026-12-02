@@ -1,10 +1,65 @@
-@'
 # PromiseSync AI
 
 Checks each supplier invoice against the purchase order, the deals agreed in emails and meetings, and the invoice PDF. Overbilled or unclear invoices go to a person, and every decision is recorded in an audit trail.
 
 ## Structure
 
-- backend/ - Python + FastAPI
-- frontend/ - Next.js + TypeScript + Tailwind
-'@ | Set-Content -Path README.md -Encoding ascii
+- `backend/` - Python + FastAPI
+- `frontend/` - Next.js + TypeScript + Tailwind
+
+## Running it
+
+Two processes. Start the backend first.
+
+### Backend
+
+```powershell
+cd backend
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+Copy `.env.example` to `.env` and fill in `DATABASE_URL`, then create the tables:
+
+```powershell
+alembic upgrade head
+```
+
+```powershell
+uvicorn app.main:app --reload
+```
+
+It listens on `http://localhost:8000`. Interactive API docs are at `/docs`.
+
+### Frontend
+
+```powershell
+cd frontend
+npm install
+```
+
+Copy `.env.example` to `.env.local` (it only holds `NEXT_PUBLIC_API_URL`), then:
+
+```powershell
+npm run dev
+```
+
+Open `http://localhost:3000`.
+
+### Tests
+
+```powershell
+cd backend
+pytest
+```
+
+## How a document becomes a verdict
+
+1. **Upload** `.csv` purchase orders, `.vtt` call transcripts and `.pdf` invoices on `/upload`. They are read in that order whatever order you drop them in, so an invoice is always matched against data that is already saved.
+2. **Parsers** turn each file into the schemas in `app/schemas/`: `po_csv.py`, `invoice_pdf.py`, `transcript.py`.
+3. **Extraction** (`app/extraction/deals.py`) finds credits, shortfalls and percentage discounts in the supplier's own words. A deal is only created when the quote appears word for word in the transcript.
+4. **Rules** (`app/rules/matching.py`) decide the status. The first rule that matches wins: no PO, overbilled, a deal neither firm nor accepted, low read confidence, underbilled, otherwise verified.
+5. **Review** on `/invoices/{invoice_number}`: the arithmetic, the matched purchase order, every deal with its quote, and the one decision the status allows.
+6. **Audit** on `/audit`: every document read, deal found, match computed and decision taken. Rows are only added, never changed.
+
+There is no authentication yet, so the reviewer types their name and it is recorded as `decided_by`.
