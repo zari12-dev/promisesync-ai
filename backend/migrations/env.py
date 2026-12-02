@@ -12,7 +12,7 @@ from app.core.database import Base
 config = context.config
 
 # The URL comes from .env, never from alembic.ini (so no password in git)
-config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
+config.set_main_option("sqlalchemy.url", settings.sqlalchemy_url.replace("%", "%%"))
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
