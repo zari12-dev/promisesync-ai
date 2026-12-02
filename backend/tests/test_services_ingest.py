@@ -34,6 +34,15 @@ BROKEN_CSV = (
 )
 
 
+def make_org(session):
+    """A fresh organisation for a hand-rolled session."""
+    from app.services.auth import create_organisation
+
+    organisation = create_organisation(session, "Ingest Test Org")
+    session.commit()
+    return organisation
+
+
 def count(session, model) -> int:
     return session.scalar(select(func.count()).select_from(model))
 
@@ -57,8 +66,8 @@ def test_kind_of_routes_by_extension(filename, expected):
 
 # ---------- purchase orders ----------
 
-def test_save_purchase_orders_saves_every_row(session):
-    report = save_purchase_orders(session, read_fixture(PO_CSV), PO_CSV)
+def test_save_purchase_orders_saves_every_row(session, org):
+    report = save_purchase_orders(session, org.id, read_fixture(PO_CSV), PO_CSV)
 
     assert report.ok
     assert report.outcome == "saved"
@@ -73,17 +82,17 @@ def test_save_purchase_orders_saves_every_row(session):
     assert po.total_amount == Decimal("1000.00")
 
 
-def test_saving_the_same_export_twice_updates_and_does_not_duplicate(session):
-    save_purchase_orders(session, read_fixture(PO_CSV), PO_CSV)
-    report = save_purchase_orders(session, read_fixture(PO_CSV), PO_CSV)
+def test_saving_the_same_export_twice_updates_and_does_not_duplicate(session, org):
+    save_purchase_orders(session, org.id, read_fixture(PO_CSV), PO_CSV)
+    report = save_purchase_orders(session, org.id, read_fixture(PO_CSV), PO_CSV)
 
     assert report.outcome == "updated"
     assert report.message.startswith("0 new")
     assert count(session, PurchaseOrderRecord) == 3
 
 
-def test_a_csv_with_bad_totals_saves_nothing_and_reports_the_row(session):
-    report = save_purchase_orders(session, BROKEN_CSV, "broken.csv")
+def test_a_csv_with_bad_totals_saves_nothing_and_reports_the_row(session, org):
+    report = save_purchase_orders(session, org.id, BROKEN_CSV, "broken.csv")
 
     assert not report.ok
     assert report.outcome == "rejected"
@@ -95,8 +104,8 @@ def test_a_csv_with_bad_totals_saves_nothing_and_reports_the_row(session):
 
 # ---------- transcripts and deals ----------
 
-def test_save_deals_reads_both_deals_out_of_the_teams_call(session):
-    report = save_deals(session, read_fixture(TEAMS), TEAMS)
+def test_save_deals_reads_both_deals_out_of_the_teams_call(session, org):
+    report = save_deals(session, org.id, read_fixture(TEAMS), TEAMS)
 
     assert report.ok
     assert report.deals_found == 2
@@ -108,17 +117,17 @@ def test_save_deals_reads_both_deals_out_of_the_teams_call(session):
     assert all(d.supplier_firm and d.buyer_accepted for d in deals)
 
 
-def test_the_same_transcript_twice_saves_no_second_copy(session):
-    save_deals(session, read_fixture(TEAMS), TEAMS)
-    report = save_deals(session, read_fixture(TEAMS), TEAMS)
+def test_the_same_transcript_twice_saves_no_second_copy(session, org):
+    save_deals(session, org.id, read_fixture(TEAMS), TEAMS)
+    report = save_deals(session, org.id, read_fixture(TEAMS), TEAMS)
 
     assert report.outcome == "duplicate"
     assert "already on file" in report.message
     assert count(session, DealRecord) == 2
 
 
-def test_the_zoom_call_deal_is_saved_but_hedged_and_unaccepted(session):
-    save_deals(session, read_fixture(ZOOM), ZOOM)
+def test_the_zoom_call_deal_is_saved_but_hedged_and_unaccepted(session, org):
+    save_deals(session, org.id, read_fixture(ZOOM), ZOOM)
 
     deal = session.scalar(select(DealRecord))
     assert deal.deal_type == "percent_discount"
@@ -127,8 +136,8 @@ def test_the_zoom_call_deal_is_saved_but_hedged_and_unaccepted(session):
     assert deal.buyer_accepted is False
 
 
-def test_a_file_that_is_not_webvtt_is_rejected(session):
-    report = save_deals(session, b"just some notes\n", "notes.vtt")
+def test_a_file_that_is_not_webvtt_is_rejected(session, org):
+    report = save_deals(session, org.id, b"just some notes\n", "notes.vtt")
 
     assert not report.ok
     assert report.outcome == "rejected"
@@ -137,8 +146,8 @@ def test_a_file_that_is_not_webvtt_is_rejected(session):
 
 # ---------- invoices ----------
 
-def test_save_invoice_stores_the_invoice_and_its_lines(session):
-    report = save_invoice(session, read_fixture(INV_2281), INV_2281)
+def test_save_invoice_stores_the_invoice_and_its_lines(session, org):
+    report = save_invoice(session, org.id, read_fixture(INV_2281), INV_2281)
 
     assert report.ok
     assert report.outcome == "saved"
@@ -152,9 +161,9 @@ def test_save_invoice_stores_the_invoice_and_its_lines(session):
     assert invoice.lines[0].description == "Widget A (Standard)"
 
 
-def test_the_same_pdf_twice_is_recognised_as_a_duplicate(session):
-    save_invoice(session, read_fixture(INV_2281), INV_2281)
-    report = save_invoice(session, read_fixture(INV_2281), "renamed-copy.pdf")
+def test_the_same_pdf_twice_is_recognised_as_a_duplicate(session, org):
+    save_invoice(session, org.id, read_fixture(INV_2281), INV_2281)
+    report = save_invoice(session, org.id, read_fixture(INV_2281), "renamed-copy.pdf")
 
     assert report.ok
     assert report.outcome == "duplicate"
@@ -162,8 +171,8 @@ def test_the_same_pdf_twice_is_recognised_as_a_duplicate(session):
     assert count(session, InvoiceRecord) == 1
 
 
-def test_an_unreadable_pdf_is_rejected(session):
-    report = save_invoice(session, b"not a pdf at all", "broken.pdf")
+def test_an_unreadable_pdf_is_rejected(session, org):
+    report = save_invoice(session, org.id, b"not a pdf at all", "broken.pdf")
 
     assert not report.ok
     assert report.outcome == "rejected"
@@ -182,13 +191,13 @@ def test_an_unreadable_pdf_is_rejected(session):
     ],
 )
 def test_saved_data_reaches_the_same_verdict_as_the_rules(
-    session, pdf, status, reason, expected, variance
+    session, org, pdf, status, reason, expected, variance
 ):
     """The database round trip must not change what the rules decide."""
-    save_purchase_orders(session, read_fixture(PO_CSV), PO_CSV)
-    save_deals(session, read_fixture(TEAMS), TEAMS)
-    save_deals(session, read_fixture(ZOOM), ZOOM)
-    save_invoice(session, read_fixture(pdf), pdf)
+    save_purchase_orders(session, org.id, read_fixture(PO_CSV), PO_CSV)
+    save_deals(session, org.id, read_fixture(TEAMS), TEAMS)
+    save_deals(session, org.id, read_fixture(ZOOM), ZOOM)
+    save_invoice(session, org.id, read_fixture(pdf), pdf)
 
     invoice = session.scalar(select(InvoiceRecord))
     recompute_match(session, invoice)
@@ -199,8 +208,8 @@ def test_saved_data_reaches_the_same_verdict_as_the_rules(
     assert invoice.variance == Decimal(variance)
 
 
-def test_an_invoice_with_no_purchase_order_waits_for_a_person(session):
-    save_invoice(session, read_fixture(INV_2281), INV_2281)
+def test_an_invoice_with_no_purchase_order_waits_for_a_person(session, org):
+    save_invoice(session, org.id, read_fixture(INV_2281), INV_2281)
 
     invoice = session.scalar(select(InvoiceRecord))
     recompute_match(session, invoice)
@@ -211,10 +220,10 @@ def test_an_invoice_with_no_purchase_order_waits_for_a_person(session):
     assert invoice.variance is None
 
 
-def test_a_resolved_invoice_is_never_rematched(session):
+def test_a_resolved_invoice_is_never_rematched(session, org):
     """A decision is final: later uploads must not move the invoice again."""
-    save_purchase_orders(session, read_fixture(PO_CSV), PO_CSV)
-    save_invoice(session, read_fixture(INV_2281), INV_2281)
+    save_purchase_orders(session, org.id, read_fixture(PO_CSV), PO_CSV)
+    save_invoice(session, org.id, read_fixture(INV_2281), INV_2281)
 
     invoice = session.scalar(select(InvoiceRecord))
     invoice.status = InvoiceStatus.RESOLVED.value
@@ -232,9 +241,10 @@ def test_a_resolved_invoice_is_never_rematched(session):
 def test_ingest_reads_orders_and_calls_before_invoices_whatever_the_order(new_session):
     """Invoices are matched against data that is already saved."""
     session = new_session()
+    org = make_org(session)
     files = [(name, read_fixture(name)) for name in reversed(ALL_FILES)]
 
-    response = ingest_files(session, files)
+    response = ingest_files(session, org.id, files)
 
     assert [report.ok for report in response.reports] == [True] * 6
     assert response.invoices_touched == ["INV-2281", "INV-2285", "INV-2294"]
@@ -259,7 +269,8 @@ def test_ingest_reads_orders_and_calls_before_invoices_whatever_the_order(new_se
 
 def test_ingest_writes_an_audit_line_for_every_step(new_session):
     session = new_session()
-    ingest_files(session, [(name, read_fixture(name)) for name in ALL_FILES])
+    org = make_org(session)
+    ingest_files(session, org.id, [(name, read_fixture(name)) for name in ALL_FILES])
 
     kinds = [
         event_type
@@ -274,7 +285,8 @@ def test_ingest_writes_an_audit_line_for_every_step(new_session):
 
 def test_an_unsupported_file_is_reported_not_crashed(new_session):
     session = new_session()
-    response = ingest_files(session, [("notes.txt", b"hello")])
+    org = make_org(session)
+    response = ingest_files(session, org.id, [("notes.txt", b"hello")])
 
     report = response.reports[0]
     assert report.kind == "unknown"
