@@ -1,0 +1,97 @@
+"""Shared fixtures for the tests that touch the database.
+
+Every DB test runs against a fresh in-memory SQLite database, never the real
+Postgres in .env: the suite must be runnable offline and must never write to
+live data. The models are plain SQLAlchemy, so the same metadata builds on both.
+"""
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+import app.models  # noqa: F401  (registers every table before create_all)
+from app.core.database import Base, get_session
+from app.main import app as fastapi_app
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+# The order a real upload arrives in: orders, calls, then the invoices
+ALL_FILES = [
+    "po_export_ERP.csv",
+    "transcript_teams_PO-104.vtt",
+    "transcript_zoom_PO-120.vtt",
+    "invoice_INV-2281_PO-104.pdf",
+    "invoice_INV-2285_PO-111.pdf",
+    "invoice_INV-2294_PO-120.pdf",
+]
+
+
+def read_fixture(name: str) -> bytes:
+    return (FIXTURES / name).read_bytes()
+
+
+def upload_payload(names: list[str]) -> list[tuple[str, tuple[str, bytes, str]]]:
+    """multipart/form-data for the uploads endpoint."""
+    return [
+        ("files", (name, read_fixture(name), "application/octet-stream")) for name in names
+    ]
+
+
+@pytest.fixture
+def engine():
+    """One empty SQLite database per test, held open by a single connection."""
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    try:
+        yield engine
+    finally:
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+@pytest.fixture
+def new_session(engine):
+    """A factory, so a test can prove a change really reached the database."""
+    return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+@pytest.fixture
+def session(new_session):
+    session = new_session()
+    try:
+        yield session
+    finally:
+        session.close()
+
+
+@pytest.fixture
+def client(new_session):
+    """The real app, with only the database swapped out."""
+
+    def override_get_session():
+        session = new_session()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    fastapi_app.dependency_overrides[get_session] = override_get_session
+    with TestClient(fastapi_app) as test_client:
+        yield test_client
+    fastapi_app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def loaded_client(client):
+    """A client with all six real files already uploaded."""
+    response = client.post("/api/uploads", files=upload_payload(ALL_FILES))
+    assert response.status_code == 200, response.text
+    return client
