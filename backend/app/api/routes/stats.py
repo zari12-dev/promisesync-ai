@@ -1,0 +1,64 @@
+"""The figures on the dashboard."""
+
+from decimal import Decimal
+
+from fastapi import APIRouter, Depends
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.database import get_session
+from app.models.deal import DealRecord
+from app.models.decision import DecisionRecord
+from app.models.invoice import InvoiceRecord
+from app.models.purchase_order import PurchaseOrderRecord
+from app.schemas.api import DashboardStats
+from app.schemas.common import InvoiceStatus
+from app.schemas.decision import DecisionAction
+
+router = APIRouter(tags=["stats"])
+
+ZERO = Decimal("0.00")
+
+
+def _money(value) -> Decimal:
+    """Always two decimal places, so the UI never sees "0" where it wants "0.00"."""
+    return Decimal(value or 0).quantize(ZERO)
+
+
+@router.get("/stats", response_model=DashboardStats)
+def dashboard_stats(session: Session = Depends(get_session)) -> DashboardStats:
+    """Counts and money totals for the dashboard."""
+    counts = dict(
+        session.execute(
+            select(InvoiceRecord.status, func.count()).group_by(InvoiceRecord.status)
+        ).all()
+    )
+
+    overbilled_amount = session.scalar(
+        select(func.coalesce(func.sum(InvoiceRecord.variance), 0)).where(
+            InvoiceRecord.status == InvoiceStatus.OVERBILLED.value
+        )
+    )
+    total_billed = session.scalar(select(func.coalesce(func.sum(InvoiceRecord.total_due), 0)))
+    recovered = session.scalar(
+        select(func.coalesce(func.sum(DecisionRecord.variance), 0)).where(
+            DecisionRecord.action == DecisionAction.APPROVE_SHORT_PAY.value
+        )
+    )
+
+    overbilled = counts.get(InvoiceStatus.OVERBILLED.value, 0)
+    pending = counts.get(InvoiceStatus.PENDING_REVIEW.value, 0)
+
+    return DashboardStats(
+        total_invoices=sum(counts.values()),
+        overbilled=overbilled,
+        pending_review=pending,
+        verified=counts.get(InvoiceStatus.VERIFIED.value, 0),
+        resolved=counts.get(InvoiceStatus.RESOLVED.value, 0),
+        open_reviews=overbilled + pending,
+        purchase_orders=session.scalar(select(func.count()).select_from(PurchaseOrderRecord)) or 0,
+        deals=session.scalar(select(func.count()).select_from(DealRecord)) or 0,
+        total_billed=_money(total_billed),
+        overbilled_amount=_money(overbilled_amount),
+        recovered_amount=_money(recovered),
+    )
