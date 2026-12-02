@@ -1,0 +1,184 @@
+/**
+ * TypeScript mirrors of the backend schemas.
+ *
+ * Values match app/schemas/common.py and app/schemas/api.py exactly. Money is
+ * a `string` on purpose: the backend stores Numeric(12,2) and serialises it as
+ * a JSON string, so parsing it into a float here would lose the precision the
+ * matching rules are careful about. Format it, never arithmetic on it.
+ */
+
+export type Money = string;
+
+export type InvoiceStatus = "overbilled" | "pending_review" | "verified" | "resolved";
+
+export type ReasonCode =
+  | "PO_NOT_FOUND"
+  | "OVERBILLED"
+  | "UNCONFIRMED_DEAL"
+  | "LOW_CONFIDENCE"
+  | "UNDERBILLED";
+
+export type DealType = "credit" | "shortfall" | "percent_discount";
+
+export type SourceType = "teams" | "zoom" | "meet" | "email";
+
+export type DecisionAction = "approve_short_pay" | "confirm_match";
+
+export type AuditEventType =
+  | "DOCUMENT_UPLOADED"
+  | "DEAL_EXTRACTED"
+  | "MATCH_COMPUTED"
+  | "DECISION_RECORDED"
+  | "STATUS_CHANGED"
+  | "AUDIT_PROOF_GENERATED";
+
+export interface InvoiceLine {
+  description: string;
+  quantity: number;
+  unit_price: Money;
+  amount: Money;
+}
+
+export interface PurchaseOrder {
+  po_number: string;
+  vendor: string;
+  item: string;
+  quantity: number;
+  unit_price: Money;
+  total_amount: Money;
+  status: string;
+  created_date: string;
+  uploaded_at: string | null;
+}
+
+export interface Deal {
+  id: number;
+  po_number: string;
+  source: SourceType;
+  source_file: string;
+  meeting_at: string;
+  supplier_speaker: string;
+  quote: string;
+  deal_type: DealType;
+  amount: Money | null;
+  percent: Money | null;
+  delivered_quantity: number | null;
+  supplier_firm: boolean;
+  buyer_accepted: boolean;
+  buyer_quote: string | null;
+  confidence: number;
+  applicable: boolean;
+  reason: string;
+  deduction: Money | null;
+}
+
+export interface Decision {
+  action: DecisionAction;
+  call_note: string;
+  signed_off: boolean;
+  dispute_email: string | null;
+  from_status: InvoiceStatus;
+  expected_amount: Money | null;
+  variance: Money | null;
+  decided_by: string;
+  decided_at: string;
+}
+
+export interface InvoiceSummary {
+  invoice_number: string;
+  vendor: string;
+  po_number: string;
+  invoice_date: string;
+  due_date: string;
+  subtotal: Money;
+  tax: Money;
+  total_due: Money;
+  extraction_confidence: number;
+  status: InvoiceStatus;
+  reason_code: ReasonCode | null;
+  expected_amount: Money | null;
+  variance: Money | null;
+  needs_signoff: boolean;
+  has_decision: boolean;
+  created_at: string | null;
+}
+
+export type BreakdownKind = "base" | "deduction" | "expected" | "billed" | "variance" | "note";
+
+export interface BreakdownStep {
+  label: string;
+  amount: Money | null;
+  kind: BreakdownKind;
+  note: string | null;
+}
+
+export interface InvoiceDetail extends InvoiceSummary {
+  payment_terms: string | null;
+  source_file: string;
+  lines: InvoiceLine[];
+  purchase_order: PurchaseOrder | null;
+  deals: Deal[];
+  decision: Decision | null;
+  allowed_action: DecisionAction | null;
+  breakdown: BreakdownStep[];
+}
+
+export interface AuditEvent {
+  id: number;
+  event_type: AuditEventType | string;
+  invoice_number: string | null;
+  po_number: string | null;
+  message: string;
+  actor: string;
+  details: Record<string, string>;
+  created_at: string;
+}
+
+export type FileOutcome =
+  | "saved"
+  | "updated"
+  | "duplicate"
+  | "rejected"
+  | "flagged"
+  | "too_large";
+
+export interface FileReport {
+  filename: string;
+  kind: "purchase_orders" | "invoice" | "transcript" | "unknown";
+  ok: boolean;
+  outcome: FileOutcome;
+  message: string;
+  errors: string[];
+  warnings: string[];
+  invoice_number: string | null;
+  status: InvoiceStatus | null;
+  po_numbers: string[];
+  deals_found: number;
+}
+
+export interface UploadResponse {
+  reports: FileReport[];
+  invoices_touched: string[];
+}
+
+export interface DashboardStats {
+  total_invoices: number;
+  overbilled: number;
+  pending_review: number;
+  verified: number;
+  resolved: number;
+  open_reviews: number;
+  purchase_orders: number;
+  deals: number;
+  total_billed: Money;
+  overbilled_amount: Money;
+  recovered_amount: Money;
+}
+
+export interface DecisionCreate {
+  action: DecisionAction;
+  call_note: string;
+  signed_off: boolean;
+  dispute_email: string | null;
+  decided_by: string;
+}

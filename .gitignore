@@ -1,4 +1,3 @@
-@'
 # Secrets
 .env
 .env.*
@@ -16,10 +15,11 @@ node_modules/
 .next/
 out/
 .vercel/
+next-env.d.ts
+*.tsbuildinfo
 
 # OS and editor
 .DS_Store
 Thumbs.db
 .vscode/
 *.log
-'@ | Set-Content -Path .gitignore -Encoding ascii
