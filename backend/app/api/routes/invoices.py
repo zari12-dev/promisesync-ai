@@ -1,0 +1,186 @@
+"""The review queue: list invoices, open one, record a decision."""
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session, selectinload
+
+from app.api.errors import ERROR_RESPONSES, api_error
+from app.core.database import get_session
+from app.models.deal import DealRecord
+from app.models.decision import DecisionRecord
+from app.models.invoice import InvoiceRecord
+from app.models.purchase_order import PurchaseOrderRecord
+from app.rules import matching
+from app.schemas.api import DecisionCreate, InvoiceDetail, InvoiceSummary
+from app.schemas.audit import AuditEventType
+from app.schemas.common import InvoiceStatus
+from app.services import mapping
+from app.services.ingest import log_event
+
+router = APIRouter(prefix="/invoices", tags=["invoices"], responses=ERROR_RESPONSES)
+
+# Worst first: the queue should open on what needs attention
+STATUS_ORDER = {
+    InvoiceStatus.OVERBILLED.value: 0,
+    InvoiceStatus.PENDING_REVIEW.value: 1,
+    InvoiceStatus.VERIFIED.value: 2,
+    InvoiceStatus.RESOLVED.value: 3,
+}
+
+
+def _load(session: Session, invoice_number: str) -> InvoiceRecord:
+    record = session.scalar(
+        select(InvoiceRecord)
+        .where(InvoiceRecord.invoice_number == invoice_number)
+        .options(selectinload(InvoiceRecord.lines), selectinload(InvoiceRecord.decision))
+    )
+    if record is None:
+        raise api_error(404, "INVOICE_NOT_FOUND", f"No invoice called {invoice_number}.")
+    return record
+
+
+@router.get("", response_model=list[InvoiceSummary])
+def list_invoices(
+    status: InvoiceStatus | None = Query(default=None, description="Filter by status"),
+    q: str | None = Query(default=None, description="Search invoice, vendor or PO"),
+    session: Session = Depends(get_session),
+) -> list[InvoiceSummary]:
+    """Every invoice, worst status first."""
+    statement = select(InvoiceRecord).options(selectinload(InvoiceRecord.decision))
+
+    if status is not None:
+        statement = statement.where(InvoiceRecord.status == status.value)
+
+    if q:
+        like = f"%{q.strip()}%"
+        statement = statement.where(
+            or_(
+                InvoiceRecord.invoice_number.ilike(like),
+                InvoiceRecord.vendor.ilike(like),
+                InvoiceRecord.po_number.ilike(like),
+            )
+        )
+
+    records = list(session.scalars(statement))
+    records.sort(key=lambda r: (STATUS_ORDER.get(r.status, 9), r.due_date, r.invoice_number))
+    return [mapping.invoice_summary(r, r.decision is not None) for r in records]
+
+
+@router.get("/{invoice_number}", response_model=InvoiceDetail)
+def get_invoice(invoice_number: str, session: Session = Depends(get_session)) -> InvoiceDetail:
+    """One invoice with its PO, its deals and the arithmetic behind its status."""
+    record = _load(session, invoice_number)
+
+    po_record = session.scalar(
+        select(PurchaseOrderRecord).where(PurchaseOrderRecord.po_number == record.po_number)
+    )
+    deal_records = list(
+        session.scalars(
+            select(DealRecord)
+            .where(DealRecord.po_number == record.po_number)
+            .order_by(DealRecord.meeting_at, DealRecord.id)
+        )
+    )
+    return mapping.invoice_detail(record, po_record, deal_records)
+
+
+@router.post("/{invoice_number}/decision", response_model=InvoiceDetail)
+def record_decision(
+    invoice_number: str,
+    body: DecisionCreate,
+    session: Session = Depends(get_session),
+) -> InvoiceDetail:
+    """Record the reviewer's decision. One per invoice, and it is final."""
+    record = _load(session, invoice_number)
+
+    if record.decision is not None:
+        raise api_error(
+            409,
+            "DECISION_EXISTS",
+            f"{invoice_number} was already decided by {record.decision.decided_by}.",
+        )
+
+    from_status = InvoiceStatus(record.status)
+    allowed = matching.allowed_action(from_status)
+
+    if allowed is None:
+        raise api_error(
+            409,
+            "NO_DECISION_NEEDED",
+            f"{invoice_number} is {from_status.value} — no decision is needed.",
+        )
+
+    if body.action != allowed:
+        raise api_error(
+            422,
+            "ACTION_NOT_ALLOWED",
+            f"A {from_status.value} invoice only allows '{allowed.value}'.",
+        )
+
+    if not matching.call_note_is_valid(body.call_note):
+        raise api_error(
+            422,
+            "CALL_NOTE_TOO_SHORT",
+            f"The call note needs at least {matching.MIN_CALL_NOTE} characters.",
+        )
+
+    if mapping.row_needs_signoff(record) and not body.signed_off:
+        raise api_error(
+            422,
+            "SIGNOFF_REQUIRED",
+            f"Sign-off is required above {matching.SIGNOFF_AMOUNT} "
+            f"or below {matching.MIN_CONFIDENCE:.0%} confidence.",
+        )
+
+    decided_by = body.decided_by.strip() or "reviewer"
+
+    session.add(
+        DecisionRecord(
+            invoice_id=record.id,
+            action=body.action.value,
+            call_note=body.call_note.strip(),
+            signed_off=body.signed_off,
+            dispute_email=(body.dispute_email or "").strip() or None,
+            from_status=from_status.value,
+            expected_amount=record.expected_amount,
+            variance=record.variance,
+            decided_by=decided_by,
+        )
+    )
+
+    record.status = InvoiceStatus.RESOLVED.value
+
+    log_event(
+        session,
+        AuditEventType.DECISION_RECORDED,
+        f"{decided_by} chose {body.action.value.replace('_', ' ')} for {invoice_number}.",
+        invoice_number=invoice_number,
+        po_number=record.po_number,
+        actor=decided_by,
+        details={
+            "action": body.action.value,
+            "call_note": body.call_note.strip(),
+            "signed_off": str(body.signed_off),
+            "from_status": from_status.value,
+            "variance": str(record.variance or ""),
+        },
+    )
+    log_event(
+        session,
+        AuditEventType.STATUS_CHANGED,
+        f"{invoice_number} moved from {from_status.value} to resolved.",
+        invoice_number=invoice_number,
+        po_number=record.po_number,
+        actor=decided_by,
+        details={"from": from_status.value, "to": InvoiceStatus.RESOLVED.value},
+    )
+
+    session.commit()
+
+    # The invoice was loaded before the decision existed, and this session keeps
+    # objects alive after a commit (expire_on_commit=False). Without expiring
+    # them, re-reading returns the same instance with `decision` still empty and
+    # the review page is told no decision was recorded.
+    session.expire_all()
+
+    return get_invoice(invoice_number, session)
