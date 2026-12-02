@@ -47,35 +47,3 @@ export function useAsync<T>(load: () => Promise<T>, deps: unknown[]) {
   const reload = useCallback(() => setTick((value) => value + 1), []);
   return { ...state, reload };
 }
-
-const REVIEWER_KEY = "promisesync-reviewer";
-
-/**
- * Who is reviewing. There is no auth in this project yet — `decided_by` and
- * `actor` are free-text columns — so the reviewer types their name once and it
- * is remembered in this browser.
- */
-export function useReviewer() {
-  const [reviewer, setReviewer] = useState("");
-  const [ready, setReady] = useState(false);
-
-  useEffect(() => {
-    try {
-      setReviewer(localStorage.getItem(REVIEWER_KEY) || "");
-    } catch {
-      /* private mode: stay empty */
-    }
-    setReady(true);
-  }, []);
-
-  const save = useCallback((value: string) => {
-    setReviewer(value);
-    try {
-      localStorage.setItem(REVIEWER_KEY, value);
-    } catch {
-      /* ignore */
-    }
-  }, []);
-
-  return { reviewer, setReviewer: save, ready };
-}

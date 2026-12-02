@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Inter, Libre_Caslon_Text } from "next/font/google";
+import { AuthProvider } from "@/components/AuthProvider";
 import { Chrome } from "@/components/Chrome";
 import "./globals.css";
 
@@ -26,7 +27,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" className={`${inter.variable} ${caslon.variable}`}>
       <body>
-        <Chrome>{children}</Chrome>
+        <AuthProvider>
+          <Chrome>{children}</Chrome>
+        </AuthProvider>
       </body>
     </html>
   );

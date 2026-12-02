@@ -16,6 +16,7 @@ import type {
   InvoiceSummary,
   PurchaseOrder,
   UploadResponse,
+  User,
 } from "./types";
 
 export const API_URL = (
@@ -40,7 +41,13 @@ const OFFLINE =
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${API_URL}${path}`, { cache: "no-store", ...init });
+    response = await fetch(`${API_URL}${path}`, {
+      cache: "no-store",
+      // The session lives in an httpOnly cookie, so it must be sent explicitly:
+      // the API is on a different origin to this page.
+      credentials: "include",
+      ...init,
+    });
   } catch {
     throw new ApiError(OFFLINE, "BACKEND_UNREACHABLE", 0);
   }
@@ -74,6 +81,24 @@ function query(params: Record<string, string | number | undefined | null>): stri
 }
 
 export const api = {
+  signup: (body: { email: string; full_name: string; password: string }) =>
+    request<User>("/api/auth/signup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+
+  login: (body: { email: string; password: string }) =>
+    request<User>("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+
+  logout: () => request<void>("/api/auth/logout", { method: "POST" }),
+
+  me: () => request<User>("/api/auth/me"),
+
   health: () => request<{ status: string; app: string; environment: string }>("/health"),
 
   stats: () => request<DashboardStats>("/api/stats"),
