@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.api.deps import current_user
 from app.core.database import get_session
 from app.models.deal import DealRecord
 from app.models.decision import DecisionRecord
@@ -15,7 +16,7 @@ from app.schemas.api import DashboardStats
 from app.schemas.common import InvoiceStatus
 from app.schemas.decision import DecisionAction
 
-router = APIRouter(tags=["stats"])
+router = APIRouter(tags=["stats"], dependencies=[Depends(current_user)])
 
 ZERO = Decimal("0.00")
 

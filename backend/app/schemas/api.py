@@ -79,13 +79,16 @@ class DecisionOut(BaseModel):
 
 
 class DecisionCreate(BaseModel):
-    """What the review page posts. Mirrors DecisionRequest plus the reviewer."""
+    """What the review page posts.
+
+    There is deliberately no `decided_by` here. Who decided is taken from the
+    signed-in user, so nobody can record a decision under another name.
+    """
 
     action: DecisionAction
     call_note: str
     signed_off: bool = False
     dispute_email: str | None = None
-    decided_by: str = "reviewer"
 
 
 class InvoiceSummary(BaseModel):

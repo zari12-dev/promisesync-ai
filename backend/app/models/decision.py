@@ -22,8 +22,12 @@ class DecisionRecord(Base):
     expected_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     variance: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     decided_by: Mapped[str] = mapped_column(String(200))
+    # Who really decided it. Nullable because decisions recorded before there
+    # were user accounts only ever had the free-text name above.
+    decided_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     decided_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
 
     invoice: Mapped["InvoiceRecord"] = relationship(back_populates="decision")
+    decided_by_user: Mapped["UserRecord | None"] = relationship()
