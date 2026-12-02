@@ -62,9 +62,19 @@ pytest
 5. **Review** on `/invoices/{invoice_number}`: the arithmetic, the matched purchase order, every deal with its quote, and the one decision the status allows.
 6. **Audit** on `/audit`: every document read, deal found, match computed and decision taken. Rows are only added, never changed.
 
-## Accounts
+## Organisations and accounts
 
-Create an account at `/signup`, then sign in at `/login`. Your name is recorded as
+Create an account at `/signup`, then sign in at `/login`. Signing up either starts a
+new organisation by naming it, or joins a colleague's with the invite code they share
+from the **Invite a colleague** button.
+
+An organisation is one customer's workspace. Purchase orders, invoices, deals,
+decisions and audit lines all carry `org_id`, and **every query filters on it**, so a
+new organisation opens on an empty ledger and one customer can never read another's
+books. Uniqueness is per organisation too: two customers may both have a `PO-104`, and
+the same supplier invoice may exist in both workspaces without colliding.
+
+Anyone holding an organisation's invite code can join it, so treat it like a password. Your name is recorded as
 `decided_by` on every decision you make, and as the `actor` on the matching audit
 lines — it is taken from your signed-in account, never from a form field, so a
 decision cannot be recorded under someone else's name.
