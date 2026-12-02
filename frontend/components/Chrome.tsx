@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useReviewer } from "@/lib/hooks";
+import { useAuth } from "@/components/AuthProvider";
 
 const NAV = [
   { href: "/", label: "Dashboard" },
@@ -10,6 +10,9 @@ const NAV = [
   { href: "/upload", label: "Upload" },
   { href: "/audit", label: "Audit trail" },
 ];
+
+/** Pages that get no navigation: you are not signed in yet. */
+const BARE_PATHS = ["/login", "/signup"];
 
 export function Mark({ className = "" }: { className?: string }) {
   return (
@@ -32,9 +35,26 @@ function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
+function initials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
 export function Chrome({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { reviewer, setReviewer, ready } = useReviewer();
+  const { user, signOut } = useAuth();
+
+  if (BARE_PATHS.includes(pathname)) {
+    return (
+      <div className="min-h-dvh mx-auto w-full max-w-[1240px] px-[max(5vw,16px)]">
+        {children}
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-dvh flex flex-col">
@@ -68,16 +88,23 @@ export function Chrome({ children }: { children: React.ReactNode }) {
             })}
           </nav>
 
-          <label className="ml-auto flex items-center gap-2 text-[13px] text-mute">
-            <span className="whitespace-nowrap">Reviewer</span>
-            <input
-              value={ready ? reviewer : ""}
-              onChange={(event) => setReviewer(event.target.value)}
-              placeholder="your name"
-              aria-label="Your name, recorded on every decision"
-              className="field !min-h-9 !py-1.5 !px-2.5 !text-[14px] max-w-[150px]"
-            />
-          </label>
+          {user ? (
+            <div className="ml-auto flex items-center gap-3">
+              <span
+                aria-hidden="true"
+                className="w-8 h-8 rounded-full bg-tealbg text-teal grid place-items-center text-[13px] font-semibold shrink-0"
+              >
+                {initials(user.full_name)}
+              </span>
+              <span className="text-[14px] leading-tight hidden sm:block">
+                <span className="block font-medium">{user.full_name}</span>
+                <span className="block text-mute text-[13px]">{user.email}</span>
+              </span>
+              <button type="button" className="btn btn-sm" onClick={() => void signOut()}>
+                Sign out
+              </button>
+            </div>
+          ) : null}
         </div>
       </header>
 
@@ -88,7 +115,7 @@ export function Chrome({ children }: { children: React.ReactNode }) {
       <footer className="border-t border-rule mt-8">
         <div className="mx-auto w-full max-w-[1240px] px-[max(5vw,16px)] py-5 text-[13px] text-mute">
           Every invoice is checked against its purchase order and the deals agreed on
-          calls. Decisions are final and recorded in the audit trail.
+          calls. Decisions are final and recorded in the audit trail under your name.
         </div>
       </footer>
     </div>

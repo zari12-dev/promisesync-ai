@@ -29,6 +29,15 @@ ALL_FILES = [
     "invoice_INV-2294_PO-120.pdf",
 ]
 
+TEST_USER_NAME = "Test Reviewer"
+TEST_USER_EMAIL = "reviewer@example.com"
+TEST_USER_PASSWORD = "a-long-enough-password"
+TEST_USER = {
+    "email": TEST_USER_EMAIL,
+    "full_name": TEST_USER_NAME,
+    "password": TEST_USER_PASSWORD,
+}
+
 
 def read_fixture(name: str) -> bytes:
     return (FIXTURES / name).read_bytes()
@@ -73,8 +82,8 @@ def session(new_session):
 
 
 @pytest.fixture
-def client(new_session):
-    """The real app, with only the database swapped out."""
+def anon_client(new_session):
+    """The real app with only the database swapped out, nobody signed in."""
 
     def override_get_session():
         session = new_session()
@@ -90,8 +99,20 @@ def client(new_session):
 
 
 @pytest.fixture
+def client(anon_client):
+    """Signed in as the test reviewer.
+
+    Signup sets the session cookie, and TestClient keeps cookies between
+    requests, so every later call on this client is authenticated.
+    """
+    response = anon_client.post("/api/auth/signup", json=TEST_USER)
+    assert response.status_code == 201, response.text
+    return anon_client
+
+
+@pytest.fixture
 def loaded_client(client):
-    """A client with all six real files already uploaded."""
+    """Signed in, with all six real files already uploaded."""
     response = client.post("/api/uploads", files=upload_payload(ALL_FILES))
     assert response.status_code == 200, response.text
     return client

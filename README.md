@@ -62,4 +62,16 @@ pytest
 5. **Review** on `/invoices/{invoice_number}`: the arithmetic, the matched purchase order, every deal with its quote, and the one decision the status allows.
 6. **Audit** on `/audit`: every document read, deal found, match computed and decision taken. Rows are only added, never changed.
 
-There is no authentication yet, so the reviewer types their name and it is recorded as `decided_by`.
+## Accounts
+
+Create an account at `/signup`, then sign in at `/login`. Your name is recorded as
+`decided_by` on every decision you make, and as the `actor` on the matching audit
+lines — it is taken from your signed-in account, never from a form field, so a
+decision cannot be recorded under someone else's name.
+
+The session is an httpOnly cookie, so page scripts can never read it. Signing out
+deletes the session row server-side, not just the cookie. Passwords are hashed with
+Argon2id, and only the SHA-256 of a session token is stored.
+
+**Signup is currently open** — anyone who can reach the API can register. That is
+fine on localhost, but it must be closed before this is deployed anywhere.

@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.deps import current_user
 from app.api.errors import ERROR_RESPONSES
 from app.core.database import get_session
 from app.models.audit_event import AuditEventRecord
@@ -12,7 +13,7 @@ from app.models.purchase_order import PurchaseOrderRecord
 from app.schemas.api import AuditEventOut, DealOut, PurchaseOrderOut
 from app.services import mapping
 
-router = APIRouter(responses=ERROR_RESPONSES)
+router = APIRouter(responses=ERROR_RESPONSES, dependencies=[Depends(current_user)])
 
 
 @router.get("/purchase-orders", response_model=list[PurchaseOrderOut], tags=["purchase orders"])

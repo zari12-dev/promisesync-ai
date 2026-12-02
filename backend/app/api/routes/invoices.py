@@ -4,12 +4,14 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.api.deps import current_user
 from app.api.errors import ERROR_RESPONSES, api_error
 from app.core.database import get_session
 from app.models.deal import DealRecord
 from app.models.decision import DecisionRecord
 from app.models.invoice import InvoiceRecord
 from app.models.purchase_order import PurchaseOrderRecord
+from app.models.user import UserRecord
 from app.rules import matching
 from app.schemas.api import DecisionCreate, InvoiceDetail, InvoiceSummary
 from app.schemas.audit import AuditEventType
@@ -17,7 +19,12 @@ from app.schemas.common import InvoiceStatus
 from app.services import mapping
 from app.services.ingest import log_event
 
-router = APIRouter(prefix="/invoices", tags=["invoices"], responses=ERROR_RESPONSES)
+router = APIRouter(
+    prefix="/invoices",
+    tags=["invoices"],
+    responses=ERROR_RESPONSES,
+    dependencies=[Depends(current_user)],
+)
 
 # Worst first: the queue should open on what needs attention
 STATUS_ORDER = {
@@ -89,6 +96,7 @@ def record_decision(
     invoice_number: str,
     body: DecisionCreate,
     session: Session = Depends(get_session),
+    user: UserRecord = Depends(current_user),
 ) -> InvoiceDetail:
     """Record the reviewer's decision. One per invoice, and it is final."""
     record = _load(session, invoice_number)
@@ -132,7 +140,9 @@ def record_decision(
             f"or below {matching.MIN_CONFIDENCE:.0%} confidence.",
         )
 
-    decided_by = body.decided_by.strip() or "reviewer"
+    # Taken from the signed-in user, never from the request body: a reviewer
+    # must not be able to record a decision under someone else's name.
+    decided_by = user.full_name
 
     session.add(
         DecisionRecord(
@@ -145,6 +155,7 @@ def record_decision(
             expected_amount=record.expected_amount,
             variance=record.variance,
             decided_by=decided_by,
+            decided_by_user_id=user.id,
         )
     )
 

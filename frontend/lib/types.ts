@@ -32,6 +32,13 @@ export type AuditEventType =
   | "STATUS_CHANGED"
   | "AUDIT_PROOF_GENERATED";
 
+export interface User {
+  id: number;
+  email: string;
+  full_name: string;
+  created_at: string | null;
+}
+
 export interface InvoiceLine {
   description: string;
   quantity: number;
@@ -180,5 +187,4 @@ export interface DecisionCreate {
   call_note: string;
   signed_off: boolean;
   dispute_email: string | null;
-  decided_by: string;
 }

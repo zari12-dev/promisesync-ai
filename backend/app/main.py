@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 import app.models  # noqa: F401  (registers every table with SQLAlchemy)
-from app.api.routes import health, invoices, reference, stats, uploads
+from app.api.routes import auth, health, invoices, reference, stats, uploads
 from app.core.config import settings
 
 app = FastAPI(title=settings.app_name, version="0.1.0")
@@ -18,7 +18,13 @@ app.add_middleware(
 )
 
 # Default error codes for statuses raised without one
-DEFAULT_CODES = {400: "BAD_REQUEST", 404: "NOT_FOUND", 409: "CONFLICT", 422: "UNPROCESSABLE"}
+DEFAULT_CODES = {
+    400: "BAD_REQUEST",
+    401: "NOT_AUTHENTICATED",
+    404: "NOT_FOUND",
+    409: "CONFLICT",
+    422: "UNPROCESSABLE",
+}
 
 
 @app.exception_handler(HTTPException)
@@ -49,6 +55,7 @@ async def validation_error(_request, exc: RequestValidationError) -> JSONRespons
 
 
 app.include_router(health.router)
+app.include_router(auth.router, prefix="/api")
 app.include_router(uploads.router, prefix="/api")
 app.include_router(invoices.router, prefix="/api")
 app.include_router(reference.router, prefix="/api")

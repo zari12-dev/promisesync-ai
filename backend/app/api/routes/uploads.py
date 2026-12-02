@@ -3,13 +3,19 @@
 from fastapi import APIRouter, Depends, File, UploadFile
 from sqlalchemy.orm import Session
 
+from app.api.deps import current_user
 from app.api.errors import ERROR_RESPONSES, api_error
 from app.core.config import settings
 from app.core.database import get_session
 from app.schemas.api import FileReport, UploadResponse
 from app.services.ingest import ingest_files
 
-router = APIRouter(prefix="/uploads", tags=["uploads"], responses=ERROR_RESPONSES)
+router = APIRouter(
+    prefix="/uploads",
+    tags=["uploads"],
+    responses=ERROR_RESPONSES,
+    dependencies=[Depends(current_user)],
+)
 
 
 @router.post("", response_model=UploadResponse)

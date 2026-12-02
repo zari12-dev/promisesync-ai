@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
-import { useReviewer } from "@/lib/hooks";
+import { useAuth } from "@/components/AuthProvider";
 import { absMoney, money } from "@/lib/format";
 import { ACTION } from "@/lib/status";
 import { ErrorNote } from "@/components/Bits";
@@ -19,7 +19,7 @@ export function DecisionForm({
 }) {
   const action = invoice.allowed_action!;
   const info = ACTION[action];
-  const { reviewer, setReviewer } = useReviewer();
+  const { user } = useAuth();
 
   const [callNote, setCallNote] = useState("");
   const [signedOff, setSignedOff] = useState(false);
@@ -42,7 +42,6 @@ export function DecisionForm({
         call_note: callNote.trim(),
         signed_off: signedOff,
         dispute_email: disputeEmail.trim() || null,
-        decided_by: reviewer.trim() || "reviewer",
       });
       onDecided(updated);
     } catch (caught) {
@@ -64,19 +63,6 @@ export function DecisionForm({
           <strong className="nums text-red">{absMoney(invoice.variance)}</strong>.
         </p>
       ) : null}
-
-      <div className="mt-4">
-        <label className="label" htmlFor="reviewer-name">
-          Your name
-        </label>
-        <input
-          id="reviewer-name"
-          className="field"
-          value={reviewer}
-          onChange={(event) => setReviewer(event.target.value)}
-          placeholder="Recorded against this decision"
-        />
-      </div>
 
       <div className="mt-4">
         <label className="label" htmlFor="call-note">
@@ -143,7 +129,7 @@ export function DecisionForm({
         <span className="text-[13px] text-mute">
           {signoffMissing
             ? "Tick the sign-off to continue."
-            : "One decision per invoice, and it cannot be undone."}
+            : `Recorded as ${user?.full_name ?? "you"}. One decision per invoice, and it cannot be undone.`}
         </span>
       </div>
     </form>

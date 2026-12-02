@@ -2,7 +2,7 @@
 
 import pytest
 
-from tests.conftest import ALL_FILES, upload_payload
+from tests.conftest import ALL_FILES, TEST_USER_NAME, upload_payload
 
 GOOD_NOTE = "Called Tom at Acme and confirmed the shortfall and the credit."
 
@@ -13,7 +13,6 @@ def decision_body(**overrides):
         "call_note": GOOD_NOTE,
         "signed_off": False,
         "dispute_email": None,
-        "decided_by": "Zartaj Nadeem",
     }
     body.update(overrides)
     return body
@@ -182,7 +181,7 @@ def test_recording_a_decision_returns_it_immediately(loaded_client):
     assert body["has_decision"] is True
     assert body["allowed_action"] is None
     assert body["decision"]["action"] == "approve_short_pay"
-    assert body["decision"]["decided_by"] == "Zartaj Nadeem"
+    assert body["decision"]["decided_by"] == TEST_USER_NAME
     assert body["decision"]["from_status"] == "overbilled"
     assert body["decision"]["variance"] == "150.00"
 
@@ -268,7 +267,7 @@ def test_the_audit_trail_records_the_decision_against_the_reviewer(loaded_client
     assert "DECISION_RECORDED" in kinds
     assert "STATUS_CHANGED" in kinds
     recorded = next(e for e in events if e["event_type"] == "DECISION_RECORDED")
-    assert recorded["actor"] == "Zartaj Nadeem"
+    assert recorded["actor"] == TEST_USER_NAME
     assert recorded["details"]["action"] == "approve_short_pay"
 
 
