@@ -1,0 +1,213 @@
+"use client";
+
+import Link from "next/link";
+import { api } from "@/lib/api";
+import { useAsync } from "@/lib/hooks";
+import { absMoney, day, money } from "@/lib/format";
+import { headline, REASON_LABEL } from "@/lib/status";
+import {
+  Confidence,
+  Empty,
+  ErrorNote,
+  EventPill,
+  Figures,
+  InvoiceLink,
+  Loading,
+  SectionTitle,
+  StatusPill,
+} from "@/components/Bits";
+import type { InvoiceSummary } from "@/lib/types";
+
+export default function DashboardPage() {
+  const stats = useAsync(() => api.stats(), []);
+  const invoices = useAsync(() => api.invoices(), []);
+  const audit = useAsync(() => api.audit({ limit: 8 }), []);
+
+  const error = stats.error ?? invoices.error ?? audit.error;
+
+  if (error) {
+    return (
+      <>
+        <h1 className="text-[clamp(30px,4vw,44px)]">Invoice review</h1>
+        <ErrorNote
+          message={error}
+          onRetry={() => {
+            stats.reload();
+            invoices.reload();
+            audit.reload();
+          }}
+        />
+      </>
+    );
+  }
+
+  if (stats.loading && !stats.data) {
+    return (
+      <>
+        <h1 className="text-[clamp(30px,4vw,44px)]">Invoice review</h1>
+        <Loading what="Reading the ledger" />
+      </>
+    );
+  }
+
+  const s = stats.data!;
+  const empty = s.total_invoices === 0;
+  const needsAttention: InvoiceSummary[] = (invoices.data ?? []).filter(
+    (invoice) => invoice.status === "overbilled" || invoice.status === "pending_review",
+  );
+
+  return (
+    <>
+      <header>
+        <h1 className="text-[clamp(30px,4vw,44px)]">
+          {empty
+            ? "Nothing to review yet"
+            : headline(s.overbilled, s.pending_review, absMoney(s.overbilled_amount))}
+        </h1>
+        <p className="text-mute mt-3 max-w-[68ch]">
+          {empty
+            ? "Upload a purchase order export, the call transcripts and the supplier invoices. Each invoice is checked against its order and the deals agreed on those calls."
+            : `${s.purchase_orders} purchase order${s.purchase_orders === 1 ? "" : "s"} and ${s.deals} deal${s.deals === 1 ? "" : "s"} found in call transcripts are being used to check ${s.total_invoices} invoice${s.total_invoices === 1 ? "" : "s"}.`}
+        </p>
+
+        <div className="mt-7">
+          <Figures
+            items={[
+              { value: s.open_reviews, label: "Open reviews", tone: "teal" },
+              { value: s.overbilled, label: "Overbilled", tone: "red" },
+              { value: s.pending_review, label: "Pending review", tone: "amber" },
+              { value: absMoney(s.overbilled_amount), label: "Overbilled amount" },
+            ]}
+          />
+        </div>
+
+        <div className="flex flex-wrap gap-2.5 mt-6">
+          <Link href="/upload" className="btn btn-primary no-underline">
+            Upload documents
+          </Link>
+          <Link href="/invoices" className="btn no-underline">
+            Open the review queue
+          </Link>
+        </div>
+      </header>
+
+      {empty ? null : (
+        <div className="grid gap-x-10 gap-y-9 mt-10 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+          <section>
+            <SectionTitle
+              right={
+                <Link href="/invoices" className="text-[14px] text-teal no-underline hover:underline">
+                  All {s.total_invoices} invoices →
+                </Link>
+              }
+            >
+              Needs attention
+            </SectionTitle>
+
+            {invoices.loading && !invoices.data ? (
+              <Loading />
+            ) : needsAttention.length === 0 ? (
+              <Empty
+                title="Nothing needs attention."
+                hint="Every invoice on file matches its purchase order and the agreed deals."
+              />
+            ) : (
+              <table className="ledger stack">
+                <thead>
+                  <tr>
+                    <th>Invoice</th>
+                    <th>Vendor</th>
+                    <th className="nums">Billed</th>
+                    <th className="nums">Expected</th>
+                    <th className="nums">Difference</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {needsAttention.map((invoice) => (
+                    <tr key={invoice.invoice_number}>
+                      <td data-label="Invoice">
+                        <InvoiceLink invoiceNumber={invoice.invoice_number} />
+                        <div className="text-[13px] text-mute">{invoice.po_number}</div>
+                      </td>
+                      <td data-label="Vendor">{invoice.vendor}</td>
+                      <td data-label="Billed" className="nums">
+                        {money(invoice.total_due)}
+                      </td>
+                      <td data-label="Expected" className="nums text-mute">
+                        {money(invoice.expected_amount)}
+                      </td>
+                      <td data-label="Difference" className="nums">
+                        {Number(invoice.variance ?? 0) > 0 ? (
+                          <span className="text-red font-semibold">
+                            {absMoney(invoice.variance)}
+                          </span>
+                        ) : (
+                          <span className="text-mute">—</span>
+                        )}
+                      </td>
+                      <td data-label="Status">
+                        <StatusPill status={invoice.status} />
+                        {invoice.reason_code ? (
+                          <div className="text-[13px] text-mute mt-1">
+                            {REASON_LABEL[invoice.reason_code]}
+                          </div>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </section>
+
+          <aside>
+            <SectionTitle
+              right={
+                <Link href="/audit" className="text-[14px] text-teal no-underline hover:underline">
+                  Full trail →
+                </Link>
+              }
+            >
+              Latest activity
+            </SectionTitle>
+
+            {audit.loading && !audit.data ? (
+              <Loading />
+            ) : (audit.data ?? []).length === 0 ? (
+              <Empty title="Nothing recorded yet." />
+            ) : (
+              <ol className="list-none p-0 m-0">
+                {(audit.data ?? []).map((event) => (
+                  <li key={event.id} className="py-3 border-b border-rule">
+                    <EventPill type={event.event_type} />
+                    <p className="m-0 mt-1.5 text-[14px]">{event.message}</p>
+                    <p className="m-0 text-[13px] text-mute nums">
+                      {day(event.created_at)} · {event.actor}
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            )}
+
+            <div className="mt-7">
+              <SectionTitle>Reading quality</SectionTitle>
+              <p className="text-[14px] text-mute mt-0 mb-3">
+                Below 90% confidence an invoice goes to a person whatever the figures say.
+              </p>
+              {(invoices.data ?? []).slice(0, 5).map((invoice) => (
+                <div
+                  key={invoice.invoice_number}
+                  className="flex items-center justify-between gap-3 py-2 border-b border-rule text-[14px]"
+                >
+                  <InvoiceLink invoiceNumber={invoice.invoice_number} />
+                  <Confidence value={invoice.extraction_confidence} />
+                </div>
+              ))}
+            </div>
+          </aside>
+        </div>
+      )}
+    </>
+  );
+}

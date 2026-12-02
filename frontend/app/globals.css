@@ -1,0 +1,319 @@
+@import "tailwindcss";
+
+/* ---------------------------------------------------------------------------
+   PromiseSync AI — a ledger, not a dashboard.
+
+   Near-monochrome on purpose: ink on white, hairline rules, one brand colour
+   (deep teal). Colour is never decoration — red, amber and green appear only
+   where they carry a status. Every pair below is light / dark.
+   --------------------------------------------------------------------------- */
+
+:root {
+  color-scheme: light dark;
+
+  --c-bg:      light-dark(#ffffff, #0d1416);
+  --c-raised:  light-dark(#ffffff, #101a1c);
+  --c-surface: light-dark(#f4f6f6, #121c1e);
+  --c-ink:     light-dark(#14161a, #e7ecec);
+  --c-mute:    light-dark(#5b6168, #9aa6a8);
+  --c-rule:    light-dark(#dcdfe2, #24302f);
+
+  --c-teal:    light-dark(#0b5d63, #5cc2c8);
+  --c-tealbg:  light-dark(#e6f0f0, #123033);
+
+  --c-red:     light-dark(#b3261e, #ff8a80);
+  --c-redbg:   light-dark(#fbeceb, #3a1b1a);
+  --c-amber:   light-dark(#8a5a00, #f2c46d);
+  --c-amberbg: light-dark(#fbf3e2, #33290f);
+  --c-green:   light-dark(#2f6b3a, #8fd19e);
+  --c-greenbg: light-dark(#eaf2ec, #16301d);
+
+  --c-oncolor: light-dark(#ffffff, #06201f);
+}
+
+@theme inline {
+  --color-bg: var(--c-bg);
+  --color-raised: var(--c-raised);
+  --color-surface: var(--c-surface);
+  --color-ink: var(--c-ink);
+  --color-mute: var(--c-mute);
+  --color-rule: var(--c-rule);
+  --color-teal: var(--c-teal);
+  --color-tealbg: var(--c-tealbg);
+  --color-red: var(--c-red);
+  --color-redbg: var(--c-redbg);
+  --color-amber: var(--c-amber);
+  --color-amberbg: var(--c-amberbg);
+  --color-green: var(--c-green);
+  --color-greenbg: var(--c-greenbg);
+  --color-oncolor: var(--c-oncolor);
+
+  --font-sans: var(--font-inter), Inter, system-ui, sans-serif;
+  --font-serif: var(--font-caslon), "Libre Caslon Text", Georgia, serif;
+}
+
+@layer base {
+  * {
+    min-width: 0;
+  }
+
+  body {
+    background: var(--c-bg);
+    color: var(--c-ink);
+    font-family: var(--font-sans);
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: clip;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-serif);
+    font-weight: 400;
+    line-height: 1.08;
+    text-wrap: balance;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--c-teal);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+
+  /* Money and dates line up in columns */
+  .nums,
+  td.nums,
+  th.nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer components {
+  /* ---------- the ruled figures row ---------- */
+  .figrow {
+    display: grid;
+    border-top: 2px solid var(--c-ink);
+    border-bottom: 1px solid var(--c-rule);
+  }
+
+  .fig {
+    padding: 14px 16px 16px;
+    border-left: 1px solid var(--c-rule);
+  }
+
+  .fig:first-child {
+    border-left: 0;
+    padding-left: 0;
+  }
+
+  .fig b {
+    display: block;
+    font-family: var(--font-serif);
+    font-weight: 400;
+    font-size: clamp(28px, 3.6vw, 40px);
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .fig span {
+    display: block;
+    margin-top: 6px;
+    color: var(--c-mute);
+    font-size: 13px;
+  }
+
+  /* ---------- the ledger table ---------- */
+  .ledger {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 15px;
+  }
+
+  .ledger th {
+    text-align: left;
+    font-weight: 600;
+    font-size: 12px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--c-mute);
+    border-bottom: 2px solid var(--c-ink);
+    padding: 0 10px 8px 0;
+    white-space: nowrap;
+  }
+
+  .ledger td {
+    border-bottom: 1px solid var(--c-rule);
+    padding: 12px 10px 12px 0;
+    vertical-align: top;
+  }
+
+  .ledger tbody tr:hover {
+    background: var(--c-surface);
+  }
+
+  /* ---------- status pills ---------- */
+  .pill {
+    display: inline-block;
+    white-space: nowrap;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    padding: 3px 9px;
+    border-radius: 99px;
+  }
+
+  .pill-red   { background: var(--c-redbg);   color: var(--c-red); }
+  .pill-amber { background: var(--c-amberbg); color: var(--c-amber); }
+  .pill-green { background: var(--c-greenbg); color: var(--c-green); }
+  .pill-teal  { background: var(--c-tealbg);  color: var(--c-teal); }
+  .pill-mute  { background: var(--c-surface); color: var(--c-mute); }
+
+  /* ---------- controls ---------- */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font: 500 15px var(--font-sans);
+    min-height: 44px;
+    padding: 0 16px;
+    border-radius: 8px;
+    border: 1px solid var(--c-rule);
+    background: var(--c-raised);
+    color: var(--c-ink);
+    cursor: pointer;
+    transition: border-color 0.12s ease, background 0.12s ease;
+  }
+
+  .btn:hover:not(:disabled) {
+    border-color: var(--c-teal);
+  }
+
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .btn-primary {
+    background: var(--c-teal);
+    border-color: var(--c-teal);
+    color: var(--c-oncolor);
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    filter: brightness(1.12);
+  }
+
+  .btn-sm {
+    min-height: 34px;
+    padding: 0 11px;
+    font-size: 14px;
+  }
+
+  .field {
+    font: 15px var(--font-sans);
+    color: var(--c-ink);
+    background: var(--c-raised);
+    border: 1px solid var(--c-rule);
+    border-radius: 8px;
+    padding: 10px 12px;
+    min-height: 44px;
+    width: 100%;
+  }
+
+  .field::placeholder {
+    color: var(--c-mute);
+  }
+
+  .label {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--c-ink);
+    margin-bottom: 5px;
+  }
+
+  .card {
+    border: 1px solid var(--c-rule);
+    border-radius: 10px;
+    padding: 16px;
+    background: var(--c-raised);
+  }
+
+  /* A section that opens with an ink rule, like a bulletin heading */
+  .ruled {
+    border-top: 2px solid var(--c-ink);
+    padding-top: 14px;
+  }
+}
+
+/* ---------- mobile: tables become cards ---------- */
+@media (max-width: 680px) {
+  .figrow {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  .fig {
+    border-left: 0;
+    padding-left: 0;
+    border-top: 1px solid var(--c-rule);
+  }
+
+  .fig:nth-child(-n + 2) {
+    border-top: 0;
+  }
+
+  .fig:nth-child(even) {
+    padding-left: 16px;
+    border-left: 1px solid var(--c-rule);
+  }
+
+  .ledger.stack thead {
+    display: none;
+  }
+
+  .ledger.stack tr {
+    display: block;
+    border-bottom: 1px solid var(--c-rule);
+    padding: 12px 0;
+  }
+
+  .ledger.stack tr:hover {
+    background: transparent;
+  }
+
+  .ledger.stack td {
+    display: block;
+    border: 0;
+    padding: 3px 0 3px 7.5em;
+    position: relative;
+    text-align: left;
+  }
+
+  .ledger.stack td::before {
+    content: attr(data-label);
+    position: absolute;
+    left: 0;
+    top: 3px;
+    width: 7em;
+    color: var(--c-mute);
+    font-size: 13px;
+  }
+
+  .ledger.stack td:empty {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .flash {
+    animation: flash 1.6s ease;
+  }
+
+  @keyframes flash {
+    from {
+      background: var(--c-tealbg);
+    }
+  }
+}

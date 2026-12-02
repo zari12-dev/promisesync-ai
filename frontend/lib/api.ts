@@ -1,0 +1,114 @@
+/**
+ * The only place that talks to the backend.
+ *
+ * Every error from FastAPI arrives as {detail, code} (app/schemas/common.py),
+ * so it is turned into an ApiError carrying both — screens can show the
+ * sentence and branch on the code.
+ */
+
+import type {
+  AuditEvent,
+  DashboardStats,
+  Deal,
+  DecisionCreate,
+  InvoiceDetail,
+  InvoiceStatus,
+  InvoiceSummary,
+  PurchaseOrder,
+  UploadResponse,
+} from "./types";
+
+export const API_URL = (
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
+).replace(/\/$/, "");
+
+export class ApiError extends Error {
+  code: string;
+  status: number;
+
+  constructor(message: string, code: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+const OFFLINE =
+  "Cannot reach the backend. Start it with `uvicorn app.main:app --reload` in the backend folder.";
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${path}`, { cache: "no-store", ...init });
+  } catch {
+    throw new ApiError(OFFLINE, "BACKEND_UNREACHABLE", 0);
+  }
+
+  if (!response.ok) {
+    let detail = `Request failed (${response.status})`;
+    let code = "ERROR";
+    try {
+      const body = await response.json();
+      if (typeof body?.detail === "string") detail = body.detail;
+      if (typeof body?.code === "string") code = body.code;
+    } catch {
+      /* a non-JSON error body: keep the generic message */
+    }
+    throw new ApiError(detail, code, response.status);
+  }
+
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+function query(params: Record<string, string | number | undefined | null>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== "") {
+      search.set(key, String(value));
+    }
+  }
+  const text = search.toString();
+  return text ? `?${text}` : "";
+}
+
+export const api = {
+  health: () => request<{ status: string; app: string; environment: string }>("/health"),
+
+  stats: () => request<DashboardStats>("/api/stats"),
+
+  invoices: (options: { status?: InvoiceStatus | null; q?: string } = {}) =>
+    request<InvoiceSummary[]>(
+      `/api/invoices${query({ status: options.status, q: options.q })}`,
+    ),
+
+  invoice: (invoiceNumber: string) =>
+    request<InvoiceDetail>(`/api/invoices/${encodeURIComponent(invoiceNumber)}`),
+
+  decide: (invoiceNumber: string, body: DecisionCreate) =>
+    request<InvoiceDetail>(`/api/invoices/${encodeURIComponent(invoiceNumber)}/decision`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+
+  purchaseOrders: () => request<PurchaseOrder[]>("/api/purchase-orders"),
+
+  deals: (poNumber?: string) => request<Deal[]>(`/api/deals${query({ po_number: poNumber })}`),
+
+  audit: (options: { invoiceNumber?: string; eventType?: string; limit?: number } = {}) =>
+    request<AuditEvent[]>(
+      `/api/audit${query({
+        invoice_number: options.invoiceNumber,
+        event_type: options.eventType,
+        limit: options.limit ?? 200,
+      })}`,
+    ),
+
+  upload: (files: File[]) => {
+    const form = new FormData();
+    for (const file of files) form.append("files", file);
+    return request<UploadResponse>("/api/uploads", { method: "POST", body: form });
+  },
+};
