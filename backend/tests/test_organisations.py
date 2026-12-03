@@ -146,7 +146,7 @@ def test_an_invite_code_joins_the_existing_workspace(loaded_client, anon_client)
         json={
             "email": "colleague@example.com",
             "full_name": "New Colleague",
-            "password": "a-colleague-password",
+            "password": "join-the-team-2026",
             "invite_code": code,
         },
     )
