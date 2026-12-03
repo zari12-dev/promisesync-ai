@@ -19,6 +19,7 @@ NEW_USER = {
     "email": "someone@example.com",
     "full_name": "Someone Else",
     "password": "another-good-password",
+    "organisation_name": "Someone Ltd",
 }
 
 

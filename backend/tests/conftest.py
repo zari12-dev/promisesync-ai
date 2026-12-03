@@ -32,10 +32,20 @@ ALL_FILES = [
 TEST_USER_NAME = "Test Reviewer"
 TEST_USER_EMAIL = "reviewer@example.com"
 TEST_USER_PASSWORD = "a-long-enough-password"
+TEST_ORG_NAME = "Test Organisation"
 TEST_USER = {
     "email": TEST_USER_EMAIL,
     "full_name": TEST_USER_NAME,
     "password": TEST_USER_PASSWORD,
+    "organisation_name": TEST_ORG_NAME,
+}
+
+# A second, unrelated organisation — used to prove the two cannot see each other
+OTHER_USER = {
+    "email": "rival@example.com",
+    "full_name": "Rival Reviewer",
+    "password": "a-different-password",
+    "organisation_name": "Rival Traders",
 }
 
 
@@ -82,6 +92,16 @@ def session(new_session):
 
 
 @pytest.fixture
+def org(session):
+    """An organisation for tests that call the services directly."""
+    from app.services.auth import create_organisation
+
+    organisation = create_organisation(session, "Service Test Org")
+    session.commit()
+    return organisation
+
+
+@pytest.fixture
 def anon_client(new_session):
     """The real app with only the database swapped out, nobody signed in."""
 
@@ -108,6 +128,24 @@ def client(anon_client):
     response = anon_client.post("/api/auth/signup", json=TEST_USER)
     assert response.status_code == 201, response.text
     return anon_client
+
+
+@pytest.fixture
+def other_client(new_session):
+    """A second browser signed in to a different organisation."""
+
+    def override_get_session():
+        session = new_session()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    fastapi_app.dependency_overrides[get_session] = override_get_session
+    with TestClient(fastapi_app) as test_client:
+        response = test_client.post("/api/auth/signup", json=OTHER_USER)
+        assert response.status_code == 201, response.text
+        yield test_client
 
 
 @pytest.fixture

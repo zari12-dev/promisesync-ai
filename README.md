@@ -62,9 +62,19 @@ pytest
 5. **Review** on `/invoices/{invoice_number}`: the arithmetic, the matched purchase order, every deal with its quote, and the one decision the status allows.
 6. **Audit** on `/audit`: every document read, deal found, match computed and decision taken. Rows are only added, never changed.
 
-## Accounts
+## Organisations and accounts
 
-Create an account at `/signup`, then sign in at `/login`. Your name is recorded as
+Create an account at `/signup`, then sign in at `/login`. Signing up either starts a
+new organisation by naming it, or joins a colleague's with the invite code they share
+from the **Invite a colleague** button.
+
+An organisation is one customer's workspace. Purchase orders, invoices, deals,
+decisions and audit lines all carry `org_id`, and **every query filters on it**, so a
+new organisation opens on an empty ledger and one customer can never read another's
+books. Uniqueness is per organisation too: two customers may both have a `PO-104`, and
+the same supplier invoice may exist in both workspaces without colliding.
+
+Anyone holding an organisation's invite code can join it, so treat it like a password. Your name is recorded as
 `decided_by` on every decision you make, and as the `actor` on the matching audit
 lines — it is taken from your signed-in account, never from a form field, so a
 decision cannot be recorded under someone else's name.
@@ -72,6 +82,15 @@ decision cannot be recorded under someone else's name.
 The session is an httpOnly cookie, so page scripts can never read it. Signing out
 deletes the session row server-side, not just the cookie. Passwords are hashed with
 Argon2id, and only the SHA-256 of a session token is stored.
+
+Passwords are refused if they are shorter than 8 characters, among the most commonly
+guessed, built from your email address, or made of too few distinct characters. Change
+yours at `/account`, which signs every other browser out — a password is usually changed
+because it may have leaked.
+
+Failed sign-ins are counted per email and per address over a rolling 15 minutes: 8
+failures locks that email out, 20 from one address locks the address. A lockout blocks
+the correct password too, otherwise it would only inconvenience the real owner.
 
 **Signup is currently open** — anyone who can reach the API can register. That is
 fine on localhost, but it must be closed before this is deployed anywhere.

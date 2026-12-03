@@ -81,7 +81,13 @@ function query(params: Record<string, string | number | undefined | null>): stri
 }
 
 export const api = {
-  signup: (body: { email: string; full_name: string; password: string }) =>
+  signup: (body: {
+    email: string;
+    full_name: string;
+    password: string;
+    organisation_name?: string;
+    invite_code?: string;
+  }) =>
     request<User>("/api/auth/signup", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -96,6 +102,13 @@ export const api = {
     }),
 
   logout: () => request<void>("/api/auth/logout", { method: "POST" }),
+
+  changePassword: (body: { current_password: string; new_password: string }) =>
+    request<User>("/api/auth/password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
 
   me: () => request<User>("/api/auth/me"),
 

@@ -10,6 +10,7 @@ from app.core.database import get_session
 from app.models.audit_event import AuditEventRecord
 from app.models.deal import DealRecord
 from app.models.purchase_order import PurchaseOrderRecord
+from app.models.user import UserRecord
 from app.schemas.api import AuditEventOut, DealOut, PurchaseOrderOut
 from app.services import mapping
 
@@ -17,10 +18,15 @@ router = APIRouter(responses=ERROR_RESPONSES, dependencies=[Depends(current_user
 
 
 @router.get("/purchase-orders", response_model=list[PurchaseOrderOut], tags=["purchase orders"])
-def list_purchase_orders(session: Session = Depends(get_session)) -> list[PurchaseOrderOut]:
-    """Every purchase order read from an ERP export."""
+def list_purchase_orders(
+    session: Session = Depends(get_session),
+    user: UserRecord = Depends(current_user),
+) -> list[PurchaseOrderOut]:
+    """Every purchase order in your organisation."""
     records = session.scalars(
-        select(PurchaseOrderRecord).order_by(PurchaseOrderRecord.po_number)
+        select(PurchaseOrderRecord)
+        .where(PurchaseOrderRecord.org_id == user.org_id)
+        .order_by(PurchaseOrderRecord.po_number)
     )
     return [mapping.po_out(r) for r in records]
 
@@ -29,9 +35,14 @@ def list_purchase_orders(session: Session = Depends(get_session)) -> list[Purcha
 def list_deals(
     po_number: str | None = Query(default=None, description="Only deals for this PO"),
     session: Session = Depends(get_session),
+    user: UserRecord = Depends(current_user),
 ) -> list[DealOut]:
-    """Every deal found in a call transcript, with whether the rules count it."""
-    statement = select(DealRecord).order_by(DealRecord.meeting_at, DealRecord.id)
+    """Every deal found in your organisation's call transcripts."""
+    statement = (
+        select(DealRecord)
+        .where(DealRecord.org_id == user.org_id)
+        .order_by(DealRecord.meeting_at, DealRecord.id)
+    )
     if po_number:
         statement = statement.where(DealRecord.po_number == po_number)
 
@@ -40,7 +51,8 @@ def list_deals(
         r.po_number: mapping.po_to_domain(r)
         for r in session.scalars(
             select(PurchaseOrderRecord).where(
-                PurchaseOrderRecord.po_number.in_({d.po_number for d in records})
+                PurchaseOrderRecord.org_id == user.org_id,
+                PurchaseOrderRecord.po_number.in_({d.po_number for d in records}),
             )
         )
     } if records else {}
@@ -54,10 +66,13 @@ def list_audit_events(
     event_type: str | None = Query(default=None),
     limit: int = Query(default=200, ge=1, le=1000),
     session: Session = Depends(get_session),
+    user: UserRecord = Depends(current_user),
 ) -> list[AuditEventOut]:
-    """The audit trail, newest first. Rows are only ever added."""
-    statement = select(AuditEventRecord).order_by(
-        AuditEventRecord.created_at.desc(), AuditEventRecord.id.desc()
+    """Your organisation's audit trail, newest first. Rows are only ever added."""
+    statement = (
+        select(AuditEventRecord)
+        .where(AuditEventRecord.org_id == user.org_id)
+        .order_by(AuditEventRecord.created_at.desc(), AuditEventRecord.id.desc())
     )
     if invoice_number:
         statement = statement.where(AuditEventRecord.invoice_number == invoice_number)
