@@ -1,19 +1,23 @@
 """Accounts and sign-in sessions."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 import secrets
 
 from app.core.security import (
+    ATTEMPT_WINDOW,
+    MAX_FAILURES_PER_ADDRESS,
+    MAX_FAILURES_PER_EMAIL,
     hash_password,
     hash_token,
     new_session_token,
     session_expiry,
     verify_password,
 )
+from app.models.login_attempt import LoginAttemptRecord
 from app.models.organisation import OrganisationRecord
 from app.models.user import UserRecord, UserSessionRecord
 
@@ -135,3 +139,88 @@ def clear_expired_sessions(session: Session) -> None:
     session.execute(
         delete(UserSessionRecord).where(UserSessionRecord.expires_at <= datetime.now(timezone.utc))
     )
+
+
+# ---------- slowing down password guessing ----------
+
+def record_attempt(session: Session, email: str, ip_address: str, successful: bool) -> None:
+    """Write down that someone tried to sign in, and whether it worked."""
+    session.add(
+        LoginAttemptRecord(
+            email=normalise_email(email),
+            ip_address=(ip_address or "unknown")[:64],
+            successful=successful,
+        )
+    )
+
+
+def _failures_since(session: Session, column, value, since: datetime) -> int:
+    return (
+        session.scalar(
+            select(func.count())
+            .select_from(LoginAttemptRecord)
+            .where(
+                column == value,
+                LoginAttemptRecord.successful.is_(False),
+                LoginAttemptRecord.created_at >= since,
+            )
+        )
+        or 0
+    )
+
+
+def too_many_failures(session: Session, email: str, ip_address: str) -> bool:
+    """Whether this email or this address has guessed wrong too often lately.
+
+    Two limits: one stops a single account being hammered, the other stops one
+    address working through a list of accounts.
+    """
+    since = datetime.now(timezone.utc) - ATTEMPT_WINDOW
+
+    by_email = _failures_since(
+        session, LoginAttemptRecord.email, normalise_email(email), since
+    )
+    if by_email >= MAX_FAILURES_PER_EMAIL:
+        return True
+
+    by_address = _failures_since(
+        session, LoginAttemptRecord.ip_address, (ip_address or "unknown")[:64], since
+    )
+    return by_address >= MAX_FAILURES_PER_ADDRESS
+
+
+def clear_failures(session: Session, email: str) -> None:
+    """Forget the failures for an email once it signs in properly."""
+    session.execute(
+        delete(LoginAttemptRecord).where(
+            LoginAttemptRecord.email == normalise_email(email),
+            LoginAttemptRecord.successful.is_(False),
+        )
+    )
+
+
+def forget_old_attempts(session: Session) -> None:
+    """Housekeeping: attempts outside the window are of no further use."""
+    session.execute(
+        delete(LoginAttemptRecord).where(
+            LoginAttemptRecord.created_at < datetime.now(timezone.utc) - timedelta(days=1)
+        )
+    )
+
+
+# ---------- changing a password ----------
+
+def change_password(
+    session: Session, user: UserRecord, new_password: str, keep_token: str | None = None
+) -> None:
+    """Set a new password and sign every other browser out.
+
+    If a password is being changed because it may have leaked, leaving the other
+    sessions alive would defeat the point.
+    """
+    user.password_hash = hash_password(new_password)
+
+    statement = delete(UserSessionRecord).where(UserSessionRecord.user_id == user.id)
+    if keep_token:
+        statement = statement.where(UserSessionRecord.token_hash != hash_token(keep_token))
+    session.execute(statement)

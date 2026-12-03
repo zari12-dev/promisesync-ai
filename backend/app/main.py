@@ -21,9 +21,11 @@ app.add_middleware(
 DEFAULT_CODES = {
     400: "BAD_REQUEST",
     401: "NOT_AUTHENTICATED",
+    403: "FORBIDDEN",
     404: "NOT_FOUND",
     409: "CONFLICT",
     422: "UNPROCESSABLE",
+    429: "TOO_MANY_ATTEMPTS",
 }
 
 
