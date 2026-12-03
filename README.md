@@ -83,5 +83,14 @@ The session is an httpOnly cookie, so page scripts can never read it. Signing ou
 deletes the session row server-side, not just the cookie. Passwords are hashed with
 Argon2id, and only the SHA-256 of a session token is stored.
 
+Passwords are refused if they are shorter than 8 characters, among the most commonly
+guessed, built from your email address, or made of too few distinct characters. Change
+yours at `/account`, which signs every other browser out — a password is usually changed
+because it may have leaked.
+
+Failed sign-ins are counted per email and per address over a rolling 15 minutes: 8
+failures locks that email out, 20 from one address locks the address. A lockout blocks
+the correct password too, otherwise it would only inconvenience the real owner.
+
 **Signup is currently open** — anyone who can reach the API can register. That is
 fine on localhost, but it must be closed before this is deployed anywhere.
