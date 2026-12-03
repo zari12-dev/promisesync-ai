@@ -68,24 +68,19 @@ def log_event(
 
 # ---------- purchase orders ----------
 
-def save_purchase_orders(
-    session: Session, org_id: int, content: bytes, filename: str
-) -> FileReport:
-    """Read an ERP CSV export and save every row. Existing POs are updated."""
-    result = parse_po_csv(content)
+def upsert_purchase_orders(
+    session: Session, org_id: int, orders: list
+) -> tuple[list[str], list[str]]:
+    """Save purchase orders for one organisation, updating any already held.
 
-    if not result.ok:
-        return FileReport(
-            filename=filename,
-            kind="purchase_orders",
-            ok=False,
-            outcome="rejected",
-            message="The file was not saved because it has errors.",
-            errors=result.errors,
-        )
+    Shared by the CSV upload and by the ERP connectors, so a purchase order
+    means the same thing however it arrived. Returns the numbers saved and the
+    numbers updated.
+    """
+    saved: list[str] = []
+    updated: list[str] = []
 
-    saved, updated = [], []
-    for po in result.purchase_orders:
+    for po in orders:
         existing = session.scalar(
             select(PurchaseOrderRecord).where(
                 PurchaseOrderRecord.org_id == org_id,
@@ -118,6 +113,26 @@ def save_purchase_orders(
             updated.append(po.po_number)
 
     session.flush()
+    return saved, updated
+
+
+def save_purchase_orders(
+    session: Session, org_id: int, content: bytes, filename: str
+) -> FileReport:
+    """Read an ERP CSV export and save every row. Existing POs are updated."""
+    result = parse_po_csv(content)
+
+    if not result.ok:
+        return FileReport(
+            filename=filename,
+            kind="purchase_orders",
+            ok=False,
+            outcome="rejected",
+            message="The file was not saved because it has errors.",
+            errors=result.errors,
+        )
+
+    saved, updated = upsert_purchase_orders(session, org_id, result.purchase_orders)
     numbers = saved + updated
     log_event(
         session,

@@ -4,7 +4,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 import app.models  # noqa: F401  (registers every table with SQLAlchemy)
-from app.api.routes import auth, health, invoices, reference, stats, uploads
+from app.api.routes import (
+    auth,
+    connectors,
+    health,
+    invoices,
+    reference,
+    stats,
+    uploads,
+)
 from app.core.config import settings
 
 app = FastAPI(title=settings.app_name, version="0.1.0")
@@ -26,6 +34,7 @@ DEFAULT_CODES = {
     409: "CONFLICT",
     422: "UNPROCESSABLE",
     429: "TOO_MANY_ATTEMPTS",
+    502: "UPSTREAM_FAILED",
 }
 
 
@@ -58,6 +67,7 @@ async def validation_error(_request, exc: RequestValidationError) -> JSONRespons
 
 app.include_router(health.router)
 app.include_router(auth.router, prefix="/api")
+app.include_router(connectors.router, prefix="/api")
 app.include_router(uploads.router, prefix="/api")
 app.include_router(invoices.router, prefix="/api")
 app.include_router(reference.router, prefix="/api")

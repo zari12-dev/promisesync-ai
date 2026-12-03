@@ -1,0 +1,273 @@
+"""Connecting an organisation to an ERP, and pulling its purchase orders in.
+
+The provider modules in app/connectors know how to talk to each system. This
+layer owns the database side: storing tokens encrypted, refreshing them before
+they expire, and feeding what comes back through the same save-and-rematch path
+as a CSV upload, so an order means the same thing however it arrived.
+"""
+
+import secrets
+from datetime import datetime, timedelta, timezone
+
+import httpx
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from app.connectors import netsuite, quickbooks
+from app.connectors.base import ConnectorError, TokenSet
+from app.core.config import settings
+from app.core.crypto import decrypt, encrypt
+from app.models.connection import ConnectionRecord, OAuthStateRecord
+from app.schemas.audit import AuditEventType
+from app.services.ingest import log_event, rematch_for_po_numbers, upsert_purchase_orders
+
+PROVIDERS = {quickbooks.PROVIDER: quickbooks, netsuite.PROVIDER: netsuite}
+
+STATE_TTL = timedelta(minutes=15)
+
+
+def provider_module(provider: str):
+    module = PROVIDERS.get(provider)
+    if module is None:
+        raise ConnectorError(f"There is no connector for {provider!r}.")
+    return module
+
+
+def is_configured(provider: str) -> bool:
+    """Whether this deployment has credentials for the provider."""
+    if provider == quickbooks.PROVIDER:
+        return settings.quickbooks_configured
+    if provider == netsuite.PROVIDER:
+        return settings.netsuite_configured
+    return False
+
+
+def get_connection(session: Session, org_id: int, provider: str) -> ConnectionRecord | None:
+    return session.scalar(
+        select(ConnectionRecord).where(
+            ConnectionRecord.org_id == org_id, ConnectionRecord.provider == provider
+        )
+    )
+
+
+def list_connections(session: Session, org_id: int) -> list[ConnectionRecord]:
+    return list(
+        session.scalars(
+            select(ConnectionRecord)
+            .where(ConnectionRecord.org_id == org_id)
+            .order_by(ConnectionRecord.provider)
+        )
+    )
+
+
+# ---------- the authorisation handshake ----------
+
+def start_authorisation(
+    session: Session, org_id: int, user_id: int, provider: str, account_id: str = ""
+) -> str:
+    """Create a single-use state and return where to send the person.
+
+    Some providers put the customer's own account into every URL, so for those
+    the account id has to be known before the handshake can start at all.
+    """
+    module = provider_module(provider)
+    account_id = (account_id or "").strip()
+
+    if getattr(module, "NEEDS_ACCOUNT_ID", False) and not account_id:
+        raise ConnectorError(f"{module.ACCOUNT_ID_LABEL} is required.")
+
+    if not is_configured(provider):
+        raise ConnectorError(
+            f"{module.DISPLAY_NAME} is not set up on this server. "
+            "The client id and secret have to be in backend/.env first."
+        )
+
+    # Clear out handshakes this organisation never finished
+    session.execute(
+        delete(OAuthStateRecord).where(
+            OAuthStateRecord.org_id == org_id,
+            OAuthStateRecord.provider == provider,
+        )
+    )
+
+    state = secrets.token_urlsafe(32)
+    session.add(
+        OAuthStateRecord(
+            state=state,
+            org_id=org_id,
+            provider=provider,
+            user_id=user_id,
+            account_id=account_id or None,
+            expires_at=datetime.now(timezone.utc) + STATE_TTL,
+        )
+    )
+    session.flush()
+    return module.authorize_url(state, account_id)
+
+
+def claim_state(session: Session, state: str, provider: str) -> OAuthStateRecord:
+    """Look up a handshake and mark it used. Single use, and it expires."""
+    record = session.scalar(select(OAuthStateRecord).where(OAuthStateRecord.state == state))
+
+    if record is None or record.provider != provider:
+        raise ConnectorError("That authorisation request is not one we started.")
+    if record.used_at is not None:
+        raise ConnectorError("That authorisation link has already been used.")
+
+    expires_at = record.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at <= datetime.now(timezone.utc):
+        raise ConnectorError("That authorisation request has expired. Start again.")
+
+    record.used_at = datetime.now(timezone.utc)
+    return record
+
+
+def _store_tokens(connection: ConnectionRecord, tokens: TokenSet) -> None:
+    connection.access_token = encrypt(tokens.access_token)
+    connection.refresh_token = encrypt(tokens.refresh_token)
+    connection.access_expires_at = tokens.expires_at
+
+
+def complete_authorisation(
+    session: Session,
+    state: str,
+    provider: str,
+    code: str,
+    external_id: str,
+    client: httpx.Client | None = None,
+) -> ConnectionRecord:
+    """Finish the handshake: swap the code for tokens and save the connection."""
+    module = provider_module(provider)
+    handshake = claim_state(session, state, provider)
+
+    # The account the handshake was started for, not anything in the redirect
+    account_id = handshake.account_id or ""
+    tokens = module.exchange_code(code, client, account_id)
+
+    connection = get_connection(session, handshake.org_id, provider)
+    if connection is None:
+        connection = ConnectionRecord(org_id=handshake.org_id, provider=provider)
+        session.add(connection)
+
+    connection.status = "connected"
+    connection.external_id = external_id or account_id or connection.external_id
+    connection.external_name = module.DISPLAY_NAME
+    connection.connected_by_user_id = handshake.user_id
+    connection.connected_at = datetime.now(timezone.utc)
+    connection.last_sync_error = None
+    _store_tokens(connection, tokens)
+
+    session.flush()
+    log_event(
+        session,
+        handshake.org_id,
+        AuditEventType.CONNECTOR_CONNECTED,
+        f"{module.DISPLAY_NAME} connected.",
+        details={"provider": provider, "company": str(external_id or "")},
+    )
+    return connection
+
+
+def disconnect(session: Session, connection: ConnectionRecord) -> None:
+    """Forget the tokens. The purchase orders already pulled in are kept."""
+    module = provider_module(connection.provider)
+
+    connection.status = "disconnected"
+    connection.access_token = None
+    connection.refresh_token = None
+    connection.access_expires_at = None
+    connection.last_sync_error = None
+
+    log_event(
+        session,
+        connection.org_id,
+        AuditEventType.CONNECTOR_CONNECTED,
+        f"{module.DISPLAY_NAME} disconnected.",
+        details={"provider": connection.provider, "status": "disconnected"},
+    )
+
+
+# ---------- keeping the token usable ----------
+
+def usable_access_token(
+    session: Session, connection: ConnectionRecord, client: httpx.Client | None = None
+) -> str:
+    """A token that is good right now, refreshing it first if it is not."""
+    module = provider_module(connection.provider)
+
+    if connection.status != "connected" or not connection.refresh_token:
+        raise ConnectorError(f"{module.DISPLAY_NAME} is not connected.")
+
+    expires_at = connection.access_expires_at
+    if expires_at is not None and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+
+    still_good = (
+        connection.access_token
+        and expires_at is not None
+        and expires_at - module.EXPIRY_MARGIN > datetime.now(timezone.utc)
+    )
+    if still_good:
+        token = decrypt(connection.access_token)
+        if token:
+            return token
+
+    refresh = decrypt(connection.refresh_token)
+    if not refresh:
+        connection.status = "error"
+        connection.last_sync_error = (
+            "The stored token could not be read. This happens when ENCRYPTION_KEY "
+            "changes. Reconnect the company."
+        )
+        raise ConnectorError(connection.last_sync_error)
+
+    # Intuit rotates the refresh token, so the new one must replace the old
+    tokens = module.refresh_tokens(refresh, client, connection.external_id or "")
+    _store_tokens(connection, tokens)
+    session.flush()
+    return tokens.access_token
+
+
+# ---------- pulling purchase orders in ----------
+
+def sync_purchase_orders(
+    session: Session, connection: ConnectionRecord, client: httpx.Client | None = None
+) -> dict:
+    """Read every purchase order from the provider and re-match what changed."""
+    module = provider_module(connection.provider)
+
+    try:
+        token = usable_access_token(session, connection, client)
+        orders = module.fetch_purchase_orders(token, connection.external_id or "", client)
+    except ConnectorError as error:
+        connection.status = "error"
+        connection.last_sync_error = str(error)
+        session.commit()
+        raise
+
+    saved, updated = upsert_purchase_orders(session, connection.org_id, orders)
+    rematched = rematch_for_po_numbers(session, connection.org_id, set(saved + updated))
+
+    connection.status = "connected"
+    connection.last_sync_at = datetime.now(timezone.utc)
+    connection.last_sync_error = None
+    connection.purchase_orders_synced = len(saved) + len(updated)
+
+    log_event(
+        session,
+        connection.org_id,
+        AuditEventType.CONNECTOR_SYNCED,
+        f"{module.DISPLAY_NAME} sync: {len(saved)} new purchase order(s), "
+        f"{len(updated)} updated, {len(rematched)} invoice(s) re-checked.",
+        details={
+            "provider": connection.provider,
+            "new": str(len(saved)),
+            "updated": str(len(updated)),
+            "rematched": ", ".join(rematched),
+        },
+    )
+    session.commit()
+
+    return {"saved": saved, "updated": updated, "rematched": rematched}
