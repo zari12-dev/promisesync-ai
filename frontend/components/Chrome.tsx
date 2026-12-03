@@ -129,10 +129,13 @@ export function Chrome({ children }: { children: React.ReactNode }) {
               >
                 {initials(user.full_name)}
               </span>
-              <span className="text-[14px] leading-tight hidden sm:block">
+              <Link
+                href="/account"
+                className="text-[14px] leading-tight hidden sm:block no-underline text-ink"
+              >
                 <span className="block font-medium">{user.full_name}</span>
                 <span className="block text-mute text-[13px]">{user.email}</span>
-              </span>
+              </Link>
               <InviteButton code={user.organisation_invite_code} />
               <button type="button" className="btn btn-sm" onClick={() => void signOut()}>
                 Sign out

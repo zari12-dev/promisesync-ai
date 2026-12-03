@@ -103,6 +103,13 @@ export const api = {
 
   logout: () => request<void>("/api/auth/logout", { method: "POST" }),
 
+  changePassword: (body: { current_password: string; new_password: string }) =>
+    request<User>("/api/auth/password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+
   me: () => request<User>("/api/auth/me"),
 
   health: () => request<{ status: string; app: string; environment: string }>("/health"),
