@@ -92,5 +92,61 @@ Failed sign-ins are counted per email and per address over a rolling 15 minutes:
 failures locks that email out, 20 from one address locks the address. A lockout blocks
 the correct password too, otherwise it would only inconvenience the real owner.
 
+## Connecting an ERP
+
+Purchase orders can come straight from an accounting system instead of a CSV upload.
+Connect one at `/connections`; invoices are re-checked automatically against whatever
+arrives. The connection is read-only — nothing is ever written back to your books.
+
+QuickBooks Online is wired up. To enable it, create an app at
+https://developer.intuit.com and put its values in `backend/.env`:
+
+| Setting | Where it comes from |
+| --- | --- |
+| `QUICKBOOKS_CLIENT_ID` | the app's **Keys & credentials** page |
+| `QUICKBOOKS_CLIENT_SECRET` | the same page |
+| `QUICKBOOKS_REDIRECT_URI` | you add it there; it must match exactly |
+| `QUICKBOOKS_ENVIRONMENT` | `sandbox` while testing, `production` once live |
+| `ENCRYPTION_KEY` | generate it, see `.env.example` |
+
+Tokens are encrypted with `ENCRYPTION_KEY` before being stored, and only the access
+token is refreshed automatically — Intuit rotates the refresh token on every refresh, so
+the new one replaces the old. Changing `ENCRYPTION_KEY` makes stored tokens unreadable
+and every connection has to be re-authorised.
+
+A QuickBooks purchase order can hold many lines while ours carries one item, so the
+first goods line supplies the description, quantity and unit price while the order total
+comes from the order itself. For a multi-line order the shortfall rule, which multiplies
+unit price by the units missing, is therefore approximate.
+
+### NetSuite
+
+Also wired up, through the same framework. It differs in one structural way: every
+NetSuite URL contains the customer's own **Account ID**, so the app asks for it on the
+Connections page before the handshake starts. NetSuite writes it as `1234567` or
+`1234567_SB1`; the host name needs `1234567-sb1`, which the connector converts.
+
+In a NetSuite account, create the integration and put its two values in `backend/.env`:
+
+| Setting | Where it comes from |
+| --- | --- |
+| `NETSUITE_CLIENT_ID` | Setup → Integration → Manage Integrations → New → Client ID, shown **once** |
+| `NETSUITE_CLIENT_SECRET` | the same screen, also shown **once** |
+| `NETSUITE_REDIRECT_URI` | you enter it on that integration record; it must match exactly |
+
+On the integration record tick **OAuth 2.0**, **Authorization code grant** and the
+**REST Web Services** scope. Under Setup → Company → Enable Features → SuiteCloud,
+**REST Web Services** and **OAuth 2.0** must be on, and the role the person signs in
+with needs permission to view purchase orders and to run SuiteQL.
+
+Orders are read with SuiteQL rather than a purchase-order endpoint, so the field mapping
+lives in a query in `app/connectors/netsuite.py` and may need adjusting to a particular
+account's configuration. One row comes back per order line; the first line of each order
+supplies the item, quantity and unit price, and the total stays the order's own.
+
+Serving several customers from one integration record needs an Intuit-style partner
+arrangement with NetSuite; for a single account, the credentials above are that account's
+own.
+
 **Signup is currently open** — anyone who can reach the API can register. That is
 fine on localhost, but it must be closed before this is deployed anywhere.
