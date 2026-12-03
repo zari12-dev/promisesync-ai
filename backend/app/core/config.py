@@ -10,6 +10,21 @@ class Settings(BaseSettings):
     max_upload_mb: int = 10
     database_url: str = ""
 
+    # Encrypts the ERP tokens stored in the connections table.
+    # Generate one with:  python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    encryption_key: str = ""
+
+    # QuickBooks Online. Values come from an app created at developer.intuit.com.
+    quickbooks_client_id: str = ""
+    quickbooks_client_secret: str = ""
+    quickbooks_redirect_uri: str = "http://localhost:8000/api/connectors/quickbooks/callback"
+    quickbooks_environment: str = "sandbox"  # sandbox or production
+
+    # NetSuite. Values come from an Integration record inside a NetSuite account.
+    netsuite_client_id: str = ""
+    netsuite_client_secret: str = ""
+    netsuite_redirect_uri: str = "http://localhost:8000/api/connectors/netsuite/callback"
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property
@@ -31,6 +46,16 @@ class Settings(BaseSettings):
         """Browser origins allowed to call the API."""
         origins = [o.strip() for o in self.frontend_origin.split(",")]
         return [o for o in origins if o]
+
+    @property
+    def quickbooks_configured(self) -> bool:
+        """Whether an Intuit app has been set up in .env."""
+        return bool(self.quickbooks_client_id and self.quickbooks_client_secret)
+
+    @property
+    def netsuite_configured(self) -> bool:
+        """Whether a NetSuite integration record has been set up in .env."""
+        return bool(self.netsuite_client_id and self.netsuite_client_secret)
 
     @property
     def max_upload_bytes(self) -> int:

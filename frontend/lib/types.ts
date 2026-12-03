@@ -192,3 +192,30 @@ export interface DecisionCreate {
   signed_off: boolean;
   dispute_email: string | null;
 }
+
+export type ConnectionStatus = "connected" | "disconnected" | "error";
+
+export interface Connection {
+  provider: string;
+  display_name: string;
+  /** Whether the server has credentials for this provider at all. */
+  configured: boolean;
+  status: ConnectionStatus;
+  company_id: string | null;
+  /** Providers whose URLs contain the customer's own account ask for it first. */
+  needs_account_id: boolean;
+  account_id_label: string;
+  account_id_help: string;
+  connected_at: string | null;
+  last_sync_at: string | null;
+  last_sync_error: string | null;
+  purchase_orders_synced: number;
+}
+
+export interface SyncResult {
+  provider: string;
+  saved: string[];
+  updated: string[];
+  rematched: string[];
+  connection: Connection;
+}

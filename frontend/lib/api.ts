@@ -14,7 +14,9 @@ import type {
   InvoiceDetail,
   InvoiceStatus,
   InvoiceSummary,
+  Connection,
   PurchaseOrder,
+  SyncResult,
   UploadResponse,
   User,
 } from "./types";
@@ -129,6 +131,28 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
+    }),
+
+  connections: () => request<Connection[]>("/api/connectors"),
+
+  authorizeConnector: (provider: string, accountId = "") =>
+    request<{ authorize_url: string }>(
+      `/api/connectors/${encodeURIComponent(provider)}/authorize`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ account_id: accountId }),
+      },
+    ),
+
+  syncConnector: (provider: string) =>
+    request<SyncResult>(`/api/connectors/${encodeURIComponent(provider)}/sync`, {
+      method: "POST",
+    }),
+
+  disconnectConnector: (provider: string) =>
+    request<Connection>(`/api/connectors/${encodeURIComponent(provider)}`, {
+      method: "DELETE",
     }),
 
   purchaseOrders: () => request<PurchaseOrder[]>("/api/purchase-orders"),

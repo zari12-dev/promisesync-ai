@@ -14,6 +14,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import app.models  # noqa: F401  (registers every table before create_all)
+from app.core.config import settings
 from app.core.database import Base, get_session
 from app.main import app as fastapi_app
 
@@ -58,6 +59,24 @@ def upload_payload(names: list[str]) -> list[tuple[str, tuple[str, bytes, str]]]
     return [
         ("files", (name, read_fixture(name), "application/octet-stream")) for name in names
     ]
+
+
+@pytest.fixture(autouse=True)
+def no_ambient_connector_credentials(monkeypatch):
+    """Keep the suite away from whatever is in the developer's own .env.
+
+    Connector tests must behave the same on a machine with real QuickBooks or
+    NetSuite credentials configured as on one without, so they are cleared here
+    and a test that wants them sets them explicitly.
+    """
+    for name in (
+        "quickbooks_client_id",
+        "quickbooks_client_secret",
+        "netsuite_client_id",
+        "netsuite_client_secret",
+    ):
+        if hasattr(settings, name):
+            monkeypatch.setattr(settings, name, "")
 
 
 @pytest.fixture
