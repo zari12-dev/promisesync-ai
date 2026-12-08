@@ -383,19 +383,29 @@ def test_the_connections_list_needs_a_session(anon_client):
 def test_the_connections_list_shows_what_this_build_supports(client):
     body = {c["provider"]: c for c in client.get("/api/connectors").json()}
 
-    assert set(body) == {"quickbooks", "netsuite"}
-    assert body["quickbooks"]["display_name"] == "QuickBooks Online"
-    assert body["netsuite"]["display_name"] == "NetSuite"
+    assert set(body) == {"quickbooks", "netsuite", "zoom", "google_meet", "teams"}
+
+    # Two kinds of provider: one brings orders in, the other brings promises in
+    assert body["quickbooks"]["capability"] == "purchase_orders"
+    assert body["netsuite"]["capability"] == "purchase_orders"
+    for provider in ("zoom", "google_meet", "teams"):
+        assert body[provider]["capability"] == "transcripts"
 
     for entry in body.values():
         assert entry["status"] == "disconnected"
         # No credentials in .env during tests, and the UI is told so plainly
         assert entry["configured"] is False
 
-    # QuickBooks has one authorisation URL; NetSuite's contains the account
+    # QuickBooks has one authorisation URL; NetSuite's and Teams' need an account
     assert body["quickbooks"]["needs_account_id"] is False
+    assert body["zoom"]["needs_account_id"] is False
     assert body["netsuite"]["needs_account_id"] is True
+    assert body["teams"]["needs_account_id"] is True
     assert "account ID" in body["netsuite"]["account_id_label"]
+
+    # Teams cannot redirect anyone: a transcript needs an application permission
+    assert body["teams"]["auth_style"] == "client_credentials"
+    assert body["zoom"]["auth_style"] == "redirect"
 
 
 def test_authorize_explains_itself_when_no_app_is_configured(client):

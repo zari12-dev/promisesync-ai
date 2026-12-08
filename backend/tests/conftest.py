@@ -14,6 +14,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import app.models  # noqa: F401  (registers every table before create_all)
+from app.core import audit_guard
 from app.core.config import settings
 from app.core.database import Base, get_session
 from app.main import app as fastapi_app
@@ -88,6 +89,12 @@ def engine():
         poolclass=StaticPool,
     )
     Base.metadata.create_all(engine)
+
+    # The same append-only rule the migration puts on Postgres, so the tests
+    # exercise the guarantee rather than assuming it
+    with engine.begin() as connection:
+        for statement in audit_guard.create_statements("sqlite"):
+            connection.exec_driver_sql(statement)
     try:
         yield engine
     finally:
