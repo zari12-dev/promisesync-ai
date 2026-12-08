@@ -27,8 +27,29 @@ def deal_is_applicable(deal: Deal) -> bool:
     return deal.supplier_firm and deal.buyer_accepted and deal.confidence >= MIN_CONFIDENCE
 
 
+class AmbiguousDeal(ValueError):
+    """This deal cannot be priced against this order without guessing."""
+
+
+def deal_is_computable(deal: Deal, po: PurchaseOrder) -> bool:
+    """Whether this deal can be turned into an exact amount.
+
+    A shortfall is priced as the missing units times a unit price. On an order
+    with one line that is exact. On an itemised order the supplier said "only
+    90 units" without saying of what, and the lines have different prices, so
+    any figure we produced would be a guess. Credits are a flat amount and
+    percentage discounts apply to the order total, so both stay exact.
+    """
+    if deal.deal_type != DealType.SHORTFALL:
+        return True
+    return len(po.lines) <= 1
+
+
 def deal_deduction(deal: Deal, po: PurchaseOrder) -> Decimal:
-    """How much money this deal takes off the PO total."""
+    """How much money this deal takes off the PO total.
+
+    Raises AmbiguousDeal rather than returning a figure it cannot stand behind.
+    """
     if deal.deal_type == DealType.CREDIT:
         return deal.amount
 
@@ -37,14 +58,41 @@ def deal_deduction(deal: Deal, po: PurchaseOrder) -> Decimal:
         return raw.quantize(CENT, rounding=ROUND_HALF_UP)
 
     # SHORTFALL: units not delivered x unit price
-    missing_units = max(po.quantity - deal.delivered_quantity, 0)
-    return (po.unit_price * missing_units).quantize(CENT)
+    if not deal_is_computable(deal, po):
+        raise AmbiguousDeal(
+            f"{po.po_number} has {len(po.lines)} lines, so a shortfall of "
+            f"{deal.delivered_quantity} units cannot be priced without knowing "
+            "which line it refers to."
+        )
+
+    line = po.lines[0] if po.lines else None
+    ordered = line.quantity if line else po.quantity
+    unit_price = line.unit_price if line else po.unit_price
+
+    missing_units = max(ordered - deal.delivered_quantity, 0)
+    return (unit_price * missing_units).quantize(CENT)
+
+
+def ambiguous_deals(po: PurchaseOrder, deals: list[Deal]) -> list[Deal]:
+    """Applicable deals that cannot be priced against this order."""
+    return [
+        d for d in deals if deal_is_applicable(d) and not deal_is_computable(d, po)
+    ]
 
 
 def expected_amount(po: PurchaseOrder, deals: list[Deal]) -> Decimal:
-    """PO total minus applicable deals. Never below zero."""
+    """PO total minus applicable deals. Never below zero.
+
+    Only counts deals that can be priced exactly; callers must check
+    `ambiguous_deals` first, because an expected amount that silently skipped
+    a real deduction would read as a confident figure while being wrong.
+    """
     deductions = sum(
-        (deal_deduction(d, po) for d in deals if deal_is_applicable(d)),
+        (
+            deal_deduction(d, po)
+            for d in deals
+            if deal_is_applicable(d) and deal_is_computable(d, po)
+        ),
         start=Decimal("0.00"),
     )
     return max(po.total_amount - deductions, Decimal("0.00"))
@@ -71,6 +119,14 @@ def match_invoice(
             status=InvoiceStatus.PENDING_REVIEW, reason_code=ReasonCode.PO_NOT_FOUND
         )
 
+    # 2. A deal that cannot be priced without guessing.
+    # This has to come before the variance rules: with an uncountable deduction
+    # the expected amount is unknown, so "overbilled" could not be trusted.
+    if ambiguous_deals(po, deals):
+        return MatchResult(
+            status=InvoiceStatus.PENDING_REVIEW, reason_code=ReasonCode.AMBIGUOUS_DEAL
+        )
+
     expected = expected_amount(po, deals)
     diff = variance(invoice.total_due, expected)
 
@@ -79,23 +135,23 @@ def match_invoice(
             status=status, reason_code=code, expected_amount=expected, variance=diff
         )
 
-    # 2. Billed more than agreed
+    # 3. Billed more than agreed
     if diff > 0:
         return result(InvoiceStatus.OVERBILLED, ReasonCode.OVERBILLED)
 
-    # 3. A deal exists but was not confirmed by both sides
+    # 4. A deal exists but was not confirmed by both sides
     if any(not deal_is_applicable(d) for d in deals):
         return result(InvoiceStatus.PENDING_REVIEW, ReasonCode.UNCONFIRMED_DEAL)
 
-    # 4. The PDF was not read clearly enough
+    # 5. The PDF was not read clearly enough
     if invoice.extraction_confidence < MIN_CONFIDENCE:
         return result(InvoiceStatus.PENDING_REVIEW, ReasonCode.LOW_CONFIDENCE)
 
-    # 5. Billed less than agreed
+    # 6. Billed less than agreed
     if diff < 0:
         return result(InvoiceStatus.PENDING_REVIEW, ReasonCode.UNDERBILLED)
 
-    # 6. Everything matches
+    # 7. Everything matches
     return result(InvoiceStatus.VERIFIED)
 
 
