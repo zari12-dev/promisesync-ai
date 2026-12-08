@@ -1,22 +1,24 @@
 """The review queue: list invoices, open one, record a decision."""
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import HTMLResponse
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import current_user
 from app.api.errors import ERROR_RESPONSES, api_error
 from app.core.database import get_session
+from app.models.audit_event import AuditEventRecord
 from app.models.deal import DealRecord
 from app.models.decision import DecisionRecord
 from app.models.invoice import InvoiceRecord
 from app.models.purchase_order import PurchaseOrderRecord
 from app.models.user import UserRecord
 from app.rules import matching
-from app.schemas.api import DecisionCreate, InvoiceDetail, InvoiceSummary
+from app.schemas.api import DecisionCreate, DocumentOut, InvoiceDetail, InvoiceSummary
 from app.schemas.audit import AuditEventType
 from app.schemas.common import InvoiceStatus
-from app.services import mapping
+from app.services import documents, mapping, proof
 from app.services.ingest import log_event
 
 router = APIRouter(
@@ -217,3 +219,83 @@ def record_decision(
     session.expire_all()
 
     return get_invoice(invoice_number, session, user)
+
+
+def _proof_for(
+    invoice_number: str, session: Session, user: UserRecord
+) -> tuple[dict, list[dict], InvoiceRecord]:
+    """Build the proof and record that it was produced."""
+    record = _load(session, user.org_id, invoice_number)
+    detail = get_invoice(invoice_number, session, user)
+
+    events = list(
+        session.scalars(
+            select(AuditEventRecord)
+            .where(
+                AuditEventRecord.org_id == user.org_id,
+                AuditEventRecord.invoice_number == invoice_number,
+            )
+            .order_by(AuditEventRecord.created_at, AuditEventRecord.id)
+        )
+    )
+    trail = [mapping.audit_out(e).model_dump(mode="json") for e in events]
+
+    document = proof.build(session, record, detail, generated_by=user.full_name)
+
+    log_event(
+        session,
+        user.org_id,
+        AuditEventType.AUDIT_PROOF_GENERATED,
+        f"Audit proof generated for {invoice_number}.",
+        invoice_number=invoice_number,
+        po_number=record.po_number,
+        actor=user.full_name,
+        details={"documents": str(len(document["documents"]))},
+    )
+    session.commit()
+    return document, trail, record
+
+
+@router.get("/{invoice_number}/proof")
+def proof_json(
+    invoice_number: str,
+    session: Session = Depends(get_session),
+    user: UserRecord = Depends(current_user),
+) -> dict:
+    """Everything behind this invoice, as data."""
+    document, trail, _ = _proof_for(invoice_number, session, user)
+    document["audit_trail"] = trail
+    return document
+
+
+@router.get("/{invoice_number}/proof.html", response_class=HTMLResponse)
+def proof_html(
+    invoice_number: str,
+    session: Session = Depends(get_session),
+    user: UserRecord = Depends(current_user),
+) -> HTMLResponse:
+    """The same proof as one self-contained page, ready to print or archive."""
+    document, trail, _ = _proof_for(invoice_number, session, user)
+    return HTMLResponse(
+        content=proof.to_html(document, trail),
+        headers={
+            "Content-Disposition":
+                f'inline; filename="audit-proof-{invoice_number}.html"'
+        },
+    )
+
+
+@router.get("/{invoice_number}/documents", response_model=list[DocumentOut])
+def invoice_documents(
+    invoice_number: str,
+    session: Session = Depends(get_session),
+    user: UserRecord = Depends(current_user),
+) -> list[DocumentOut]:
+    """The files this invoice was read from."""
+    _load(session, user.org_id, invoice_number)
+    from app.api.routes.documents import as_document_out
+
+    return [
+        as_document_out(d)
+        for d in documents.for_invoice(session, user.org_id, invoice_number)
+    ]
