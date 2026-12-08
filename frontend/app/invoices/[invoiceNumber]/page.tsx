@@ -42,6 +42,7 @@ export default function InvoiceDetailPage() {
     () => api.audit({ invoiceNumber, limit: 30 }),
     [invoiceNumber, justDecided],
   );
+  const files = useAsync(() => api.invoiceDocuments(invoiceNumber), [invoiceNumber]);
 
   if (error) {
     return (
@@ -84,6 +85,17 @@ export default function InvoiceDetailPage() {
         <p className="mt-3 max-w-[70ch]">
           {invoice.reason_code ? REASON[invoice.reason_code] : status.blurb}
         </p>
+
+        <div className="flex flex-wrap gap-2.5 mt-5">
+          <a
+            href={api.proofUrl(invoice.invoice_number)}
+            target="_blank"
+            rel="noopener"
+            className="btn no-underline"
+          >
+            Audit proof
+          </a>
+        </div>
 
         {justDecided ? (
           <p className="card bg-greenbg mt-4 text-[15px] flash">
@@ -266,6 +278,41 @@ export default function InvoiceDetailPage() {
         </section>
 
         <section>
+          <SectionTitle>Source documents</SectionTitle>
+          {files.loading && !files.data ? (
+            <Loading />
+          ) : (files.data ?? []).length === 0 ? (
+            <Empty
+              title="No file is held for this invoice."
+              hint="Invoices uploaded before file storage was added were parsed and discarded."
+            />
+          ) : (
+            <ul className="list-none p-0 m-0 mb-8">
+              {(files.data ?? []).map((file) => (
+                <li
+                  key={file.id}
+                  className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3 border-b border-rule"
+                >
+                  <a
+                    href={api.documentUrl(file.id)}
+                    target="_blank"
+                    rel="noopener"
+                    className="text-teal no-underline hover:underline break-all"
+                  >
+                    {file.filename}
+                  </a>
+                  <span className="text-[13px] text-mute nums ml-auto">
+                    {(file.size_bytes / 1024).toFixed(1)} kB
+                  </span>
+                  <span className="text-[13px] text-mute basis-full">
+                    Uploaded {moment(file.uploaded_at)}
+                    {file.uploaded_by ? ` by ${file.uploaded_by}` : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+
           <SectionTitle>Audit trail for this invoice</SectionTitle>
           {audit.loading && !audit.data ? (
             <Loading />

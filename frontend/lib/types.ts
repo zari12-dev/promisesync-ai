@@ -16,7 +16,8 @@ export type ReasonCode =
   | "OVERBILLED"
   | "UNCONFIRMED_DEAL"
   | "LOW_CONFIDENCE"
-  | "UNDERBILLED";
+  | "UNDERBILLED"
+  | "AMBIGUOUS_DEAL";
 
 export type DealType = "credit" | "shortfall" | "percent_discount";
 
@@ -200,6 +201,10 @@ export interface Connection {
   display_name: string;
   /** Whether the server has credentials for this provider at all. */
   configured: boolean;
+  /** "purchase_orders" or "transcripts". */
+  capability: string;
+  /** "redirect", or "client_credentials" for providers with nobody to redirect. */
+  auth_style: string;
   status: ConnectionStatus;
   company_id: string | null;
   /** Providers whose URLs contain the customer's own account ask for it first. */
@@ -214,8 +219,24 @@ export interface Connection {
 
 export interface SyncResult {
   provider: string;
+  capability: string;
   saved: string[];
   updated: string[];
+  transcripts: string[];
+  skipped: string[];
+  deals_found: number;
   rematched: string[];
   connection: Connection;
+}
+
+export interface StoredDocument {
+  id: number;
+  filename: string;
+  kind: string;
+  content_type: string;
+  size_bytes: number;
+  invoice_number: string | null;
+  po_number: string | null;
+  uploaded_at: string | null;
+  uploaded_by: string | null;
 }
