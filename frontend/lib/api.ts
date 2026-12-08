@@ -113,6 +113,13 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
+  closeOrganisation: (password: string) =>
+    request<User>("/api/auth/organisation/close", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    }),
+
   me: () => request<User>("/api/auth/me"),
 
   health: () => request<{ status: string; app: string; environment: string }>("/health"),

@@ -8,6 +8,11 @@ class Settings(BaseSettings):
     environment: str = "development"
     frontend_origin: str = "http://localhost:3000"
     max_upload_mb: int = 10
+
+    # Whether anyone reaching the API may start a new organisation. True is right
+    # for local development; set ALLOW_OPEN_SIGNUP=false anywhere reachable, and
+    # people join by invite code instead.
+    allow_open_signup: bool = True
     database_url: str = ""
 
     # Encrypts the ERP tokens stored in the connections table.

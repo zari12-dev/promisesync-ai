@@ -10,6 +10,8 @@ from sqlalchemy.orm import Session
 from app.api.deps import current_user
 from app.api.errors import ERROR_RESPONSES, api_error
 from app.core.config import settings
+from app.schemas.audit import AuditEventType
+from app.services.ingest import log_event
 from app.core.database import get_session
 from app.core.security import (
     ATTEMPT_WINDOW,
@@ -21,6 +23,7 @@ from app.core.security import (
 from app.models.user import UserRecord
 from app.schemas.auth import (
     LoginRequest,
+    PasswordConfirm,
     PasswordChangeRequest,
     SignupRequest,
     UserOut,
@@ -66,6 +69,7 @@ def as_user_out(user: UserRecord) -> UserOut:
         organisation_id=org.id,
         organisation_name=org.name,
         organisation_invite_code=org.invite_code,
+        organisation_closed=org.is_closed,
     )
 
 
@@ -80,9 +84,8 @@ def signup(
     Naming an organisation starts a new, empty workspace. Giving an invite code
     joins the colleague's workspace instead, and their books appear at once.
 
-    Signup is open: anyone who can reach this API can register. That is fine
-    while the app runs on localhost, but it MUST be closed before deployment —
-    every decision this system records is attributed to a user.
+    Whether a new organisation may be started at all is controlled by
+    ALLOW_OPEN_SIGNUP. Joining with an invite code always works.
     """
     reject_weak_password(body.password, body.email)
 
@@ -93,7 +96,16 @@ def signup(
         org = auth.find_by_invite_code(session, body.invite_code)
         if org is None:
             raise api_error(404, "INVALID_INVITE_CODE", "That invite code is not valid.")
+        if org.is_closed:
+            raise api_error(404, "INVALID_INVITE_CODE", "That invite code is not valid.")
     else:
+        if not settings.allow_open_signup:
+            raise api_error(
+                403,
+                "SIGNUP_CLOSED",
+                "New organisations are not open here. Ask a colleague for an "
+                "invite code to join theirs.",
+            )
         org = auth.create_organisation(session, body.organisation_name or "")
 
     user = auth.create_user(session, org.id, body.email, body.full_name, body.password)
@@ -185,3 +197,37 @@ def change_password(
     session.commit()
 
     return as_user_out(user)
+
+
+@router.post("/organisation/close", response_model=UserOut)
+def close_organisation(
+    body: PasswordConfirm,
+    session: Session = Depends(get_session),
+    user: UserRecord = Depends(current_user),
+) -> UserOut:
+    """Retire your organisation. Nothing is deleted.
+
+    Your password is required, so someone at an unlocked screen cannot shut a
+    company's workspace down. Everyone is signed out, the invite code stops
+    working, and every invoice, decision and audit line stays exactly as it is.
+    """
+    if not verify_password(body.password, user.password_hash):
+        raise api_error(403, "WRONG_PASSWORD", "Your password is not right.")
+
+    organisation = user.organisation
+    if organisation.is_closed:
+        raise api_error(409, "ALREADY_CLOSED", "This organisation is already closed.")
+
+    log_event(
+        session,
+        organisation.id,
+        AuditEventType.ORGANISATION_CLOSED,
+        f"{user.full_name} closed {organisation.name}.",
+        actor=user.full_name,
+        details={"organisation": organisation.name},
+    )
+    auth.close_organisation(session, organisation, user)
+    session.commit()
+
+    response_body = as_user_out(user)
+    return response_body

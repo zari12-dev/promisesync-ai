@@ -243,5 +243,20 @@ counted, so the invoice goes to a person rather than being settled on a guess.
 design is webhooks, which need a public HTTPS URL. Until this is deployed, Sync now
 fetches everything since the last sync.
 
-**Signup is currently open** — anyone who can reach the API can register. That is
-fine on localhost, but it must be closed before this is deployed anywhere.
+**Starting a new organisation** is controlled by `ALLOW_OPEN_SIGNUP`. It defaults to
+true, which is right for local development. **Set it to false anywhere reachable** —
+people then join an existing organisation with an invite code, which keeps working
+either way.
+
+## Retiring an organisation
+
+An organisation is **closed, never deleted**. Deleting is not available and never will
+be: the audit trail is append-only, and a trail that could be erased would not be worth
+keeping.
+
+Closing is done at `/account`, confirmed with your password so nobody at an unlocked
+screen can shut a company's workspace down. It signs everyone out at once, stops the
+invite code working, and refuses any later sign-in — while every invoice, decision,
+document and audit line stays exactly where it was. The closure is itself recorded in
+the trail it cannot erase. A closed organisation can be reopened, which issues a fresh
+invite code.

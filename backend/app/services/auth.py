@@ -85,6 +85,8 @@ def authenticate(session: Session, email: str, password: str) -> UserRecord | No
         return None
     if user is None or not user.is_active:
         return None
+    if user.organisation is not None and user.organisation.is_closed:
+        return None
     return user
 
 
@@ -131,7 +133,12 @@ def user_for_token(session: Session, token: str | None) -> UserRecord | None:
         return None
 
     user = record.user
-    return user if user is not None and user.is_active else None
+    if user is None or not user.is_active:
+        return None
+    if user.organisation is not None and user.organisation.is_closed:
+        # Closing signs everyone out, but a token must not work even if one survives
+        return None
+    return user
 
 
 def clear_expired_sessions(session: Session) -> None:
@@ -224,3 +231,46 @@ def change_password(
     if keep_token:
         statement = statement.where(UserSessionRecord.token_hash != hash_token(keep_token))
     session.execute(statement)
+
+
+# ---------- retiring an organisation ----------
+
+def close_organisation(
+    session: Session, organisation: OrganisationRecord, user: UserRecord
+) -> None:
+    """Retire an organisation without deleting anything.
+
+    Deleting is not an option: the audit trail is append-only and cannot be
+    removed, and an audit trail that could be removed would not be worth having.
+    Closing stops anyone signing in and signs out everyone who already is, while
+    every invoice, decision and audit line stays exactly where it was.
+    """
+    if organisation.is_closed:
+        return
+
+    organisation.closed_at = datetime.now(timezone.utc)
+    organisation.closed_by = user.full_name
+
+    # Everyone currently signed in is signed out at once
+    members = list(
+        session.scalars(select(UserRecord).where(UserRecord.org_id == organisation.id))
+    )
+    if members:
+        session.execute(
+            delete(UserSessionRecord).where(
+                UserSessionRecord.user_id.in_([m.id for m in members])
+            )
+        )
+
+    # And the invite code stops working, since joining is pointless now
+    organisation.invite_code = f"closed-{secrets.token_urlsafe(6)}"[:32]
+    session.flush()
+
+
+def reopen_organisation(session: Session, organisation: OrganisationRecord) -> str:
+    """Bring a closed organisation back, with a fresh invite code."""
+    organisation.closed_at = None
+    organisation.closed_by = None
+    organisation.invite_code = new_invite_code()
+    session.flush()
+    return organisation.invite_code
