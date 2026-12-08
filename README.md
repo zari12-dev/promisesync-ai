@@ -173,13 +173,20 @@ NetSuite URL contains the customer's own **Account ID**, so the app asks for it 
 Connections page before the handshake starts. NetSuite writes it as `1234567` or
 `1234567_SB1`; the host name needs `1234567-sb1`, which the connector converts.
 
-In a NetSuite account, create the integration and put its two values in `backend/.env`:
+**NetSuite credentials belong to the customer, not to this server.** Every other
+provider here is one app of ours that many customers connect to. A NetSuite integration
+record lives inside a customer's own account and yields a client id and secret specific
+to it, so each organisation enters their own on the Connections page. They are stored
+encrypted against that organisation, alongside the tokens, and the secret is never
+returned by the API — not even to the organisation that supplied it.
 
-| Setting | Where it comes from |
-| --- | --- |
-| `NETSUITE_CLIENT_ID` | Setup → Integration → Manage Integrations → New → Client ID, shown **once** |
-| `NETSUITE_CLIENT_SECRET` | the same screen, also shown **once** |
-| `NETSUITE_REDIRECT_URI` | you enter it on that integration record; it must match exactly |
+They come from: Setup → Integration → Manage Integrations → New → Client ID and Client
+Secret, both shown **once**. The redirect URI goes on that same integration record and
+must match `NETSUITE_REDIRECT_URI` exactly.
+
+`NETSUITE_CLIENT_ID` and `NETSUITE_CLIENT_SECRET` in `.env` remain as an optional
+fallback, for running against a single NetSuite account or through a partner
+integration that works across accounts.
 
 On the integration record tick **OAuth 2.0**, **Authorization code grant** and the
 **REST Web Services** scope. Under Setup → Company → Enable Features → SuiteCloud,

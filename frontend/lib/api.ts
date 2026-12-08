@@ -146,13 +146,22 @@ export const api = {
 
   connections: () => request<Connection[]>("/api/connectors"),
 
-  authorizeConnector: (provider: string, accountId = "") =>
+  authorizeConnector: (
+    provider: string,
+    accountId = "",
+    clientId = "",
+    clientSecret = "",
+  ) =>
     request<{ authorize_url: string; connected: boolean }>(
       `/api/connectors/${encodeURIComponent(provider)}/authorize`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ account_id: accountId }),
+        body: JSON.stringify({
+          account_id: accountId,
+          client_id: clientId,
+          client_secret: clientSecret,
+        }),
       },
     ),
 

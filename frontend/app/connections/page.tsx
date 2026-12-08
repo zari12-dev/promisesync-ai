@@ -27,11 +27,16 @@ function ConnectionCard({
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SyncResult | null>(null);
   const [accountId, setAccountId] = useState("");
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
 
   const status = STATUS[connection.status] ?? STATUS.disconnected;
   const connected = connection.status !== "disconnected";
   const askForAccount = !connected && connection.needs_account_id;
   const accountMissing = askForAccount && !accountId.trim();
+  const askForKeys = !connected && connection.needs_own_credentials;
+  const keysMissing =
+    askForKeys && !connection.has_credentials && !(clientId.trim() && clientSecret.trim());
 
   async function run(action: string, work: () => Promise<void>) {
     setBusy(action);
@@ -57,6 +62,43 @@ function ConnectionCard({
           ? "Reads meeting transcripts and finds the promises made in them. Read-only — nothing is ever written back."
           : "Reads purchase orders so invoices can be checked against them. Read-only — nothing is ever written back to your books."}
       </p>
+
+      {askForKeys ? (
+        <div className="mt-4">
+          <p className="text-[14px] m-0 mb-3">
+            This integration lives inside your own {connection.display_name} account, so
+            the keys are yours rather than ours. {connection.credentials_help}
+          </p>
+
+          <label className="label" htmlFor={`cid-${connection.provider}`}>
+            Client ID
+          </label>
+          <input
+            id={`cid-${connection.provider}`}
+            className="field"
+            value={clientId}
+            onChange={(event) => setClientId(event.target.value)}
+            placeholder={connection.has_credentials ? "Already saved — leave blank to keep" : ""}
+            autoComplete="off"
+          />
+
+          <label className="label mt-3" htmlFor={`csec-${connection.provider}`}>
+            Client secret
+          </label>
+          <input
+            id={`csec-${connection.provider}`}
+            type="password"
+            className="field"
+            value={clientSecret}
+            onChange={(event) => setClientSecret(event.target.value)}
+            placeholder={connection.has_credentials ? "Already saved — leave blank to keep" : ""}
+            autoComplete="off"
+          />
+          <p className="text-[13px] text-mute m-0 mt-1.5">
+            Stored encrypted against your organisation, and never shown again.
+          </p>
+        </div>
+      ) : null}
 
       {!connection.configured ? (
         <div className="card bg-amberbg mt-4">
@@ -174,12 +216,16 @@ function ConnectionCard({
           <button
             type="button"
             className="btn btn-primary"
-            disabled={busy !== null || !connection.configured || accountMissing}
+            disabled={
+              busy !== null || !connection.configured || accountMissing || keysMissing
+            }
             onClick={() =>
               run("connect", async () => {
                 const { authorize_url, connected } = await api.authorizeConnector(
                   connection.provider,
                   accountId.trim(),
+                  clientId.trim(),
+                  clientSecret.trim(),
                 );
                 if (connected || !authorize_url) {
                   // Nobody to redirect: the provider authenticates as itself

@@ -207,6 +207,11 @@ export interface Connection {
   auth_style: string;
   status: ConnectionStatus;
   company_id: string | null;
+  /** True when you register the integration in your own system and supply the keys. */
+  needs_own_credentials: boolean;
+  credentials_help: string;
+  /** Whether a pair is stored. The secret itself is never returned. */
+  has_credentials: boolean;
   /** Providers whose URLs contain the customer's own account ask for it first. */
   needs_account_id: boolean;
   account_id_label: string;

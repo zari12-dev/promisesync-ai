@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.connectors import google_meet, netsuite, quickbooks, teams, zoom
 from app.connectors.base import (
     CLIENT_CREDENTIALS,
+    Credentials,
     FIRST_SYNC_DAYS,
     PURCHASE_ORDERS,
     TRANSCRIPTS,
@@ -55,12 +56,37 @@ def provider_module(provider: str):
     return module
 
 
+def needs_own_credentials(provider: str) -> bool:
+    """Whether the customer supplies the client id and secret, not the server."""
+    return getattr(provider_module(provider), "NEEDS_OWN_CREDENTIALS", False)
+
+
+def credentials_of(connection: ConnectionRecord | None) -> Credentials | None:
+    """The customer's own credentials for this connection, if it has any."""
+    if connection is None or not connection.client_id:
+        return None
+    client_id = decrypt(connection.client_id) or ""
+    client_secret = decrypt(connection.client_secret or "") or ""
+    return Credentials(client_id, client_secret)
+
+
+def _store_credentials(
+    connection: ConnectionRecord, client_id: str, client_secret: str
+) -> None:
+    """Keep the customer's pair encrypted, exactly like their tokens."""
+    if client_id:
+        connection.client_id = encrypt(client_id.strip())
+    if client_secret:
+        connection.client_secret = encrypt(client_secret.strip())
+
+
 def is_configured(provider: str) -> bool:
     """Whether this deployment has credentials for the provider."""
     if provider == quickbooks.PROVIDER:
         return settings.quickbooks_configured
     if provider == netsuite.PROVIDER:
-        return settings.netsuite_configured
+        # The customer brings their own, so this is never a server-side blocker
+        return True
     if provider == zoom.PROVIDER:
         return settings.zoom_configured
     if provider == google_meet.PROVIDER:
@@ -91,7 +117,13 @@ def list_connections(session: Session, org_id: int) -> list[ConnectionRecord]:
 # ---------- the authorisation handshake ----------
 
 def start_authorisation(
-    session: Session, org_id: int, user_id: int, provider: str, account_id: str = ""
+    session: Session,
+    org_id: int,
+    user_id: int,
+    provider: str,
+    account_id: str = "",
+    client_id: str = "",
+    client_secret: str = "",
 ) -> str:
     """Create a single-use state and return where to send the person.
 
@@ -104,7 +136,17 @@ def start_authorisation(
     if getattr(module, "NEEDS_ACCOUNT_ID", False) and not account_id:
         raise ConnectorError(f"{module.ACCOUNT_ID_LABEL} is required.")
 
-    if not is_configured(provider):
+    own = needs_own_credentials(provider)
+
+    if own and not (client_id.strip() and client_secret.strip()):
+        # Allowed only when the server holds a fallback pair, e.g. a partner setup
+        if not getattr(module, "configured", lambda: False)():
+            raise ConnectorError(
+                f"{module.DISPLAY_NAME} needs the client id and secret from an "
+                "integration record created inside your own account."
+            )
+
+    if not own and not is_configured(provider):
         raise ConnectorError(
             f"{module.DISPLAY_NAME} is not set up on this server. "
             "The client id and secret have to be in backend/.env first."
@@ -118,6 +160,20 @@ def start_authorisation(
         )
     )
 
+    credentials = None
+    if own:
+        # The callback has to exchange the code with the same pair, so the
+        # connection is created now and the credentials kept on it
+        connection = get_connection(session, org_id, provider)
+        if connection is None:
+            connection = ConnectionRecord(
+                org_id=org_id, provider=provider, status="disconnected"
+            )
+            session.add(connection)
+        _store_credentials(connection, client_id, client_secret)
+        session.flush()
+        credentials = credentials_of(connection)
+
     state = secrets.token_urlsafe(32)
     session.add(
         OAuthStateRecord(
@@ -130,6 +186,9 @@ def start_authorisation(
         )
     )
     session.flush()
+
+    if own:
+        return module.authorize_url(state, account_id, credentials)
     return module.authorize_url(state, account_id)
 
 
@@ -222,9 +281,15 @@ def complete_authorisation(
 
     # The account the handshake was started for, not anything in the redirect
     account_id = handshake.account_id or ""
-    tokens = module.exchange_code(code, client, account_id)
 
     connection = get_connection(session, handshake.org_id, provider)
+    if needs_own_credentials(provider):
+        tokens = module.exchange_code(
+            code, client, account_id, credentials_of(connection)
+        )
+    else:
+        tokens = module.exchange_code(code, client, account_id)
+
     if connection is None:
         connection = ConnectionRecord(org_id=handshake.org_id, provider=provider)
         session.add(connection)
@@ -255,6 +320,9 @@ def disconnect(session: Session, connection: ConnectionRecord) -> None:
     connection.status = "disconnected"
     connection.access_token = None
     connection.refresh_token = None
+    # Their integration's credentials go as well: we keep nothing we do not need
+    connection.client_id = None
+    connection.client_secret = None
     connection.access_expires_at = None
     connection.last_sync_error = None
 
@@ -312,7 +380,12 @@ def usable_access_token(
         raise ConnectorError(connection.last_sync_error)
 
     # Intuit rotates the refresh token, so the new one must replace the old
-    tokens = module.refresh_tokens(refresh, client, connection.external_id or "")
+    if needs_own_credentials(connection.provider):
+        tokens = module.refresh_tokens(
+            refresh, client, connection.external_id or "", credentials_of(connection)
+        )
+    else:
+        tokens = module.refresh_tokens(refresh, client, connection.external_id or "")
     _store_tokens(connection, tokens)
     session.flush()
     return tokens.access_token

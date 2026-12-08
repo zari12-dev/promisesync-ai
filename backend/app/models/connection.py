@@ -32,6 +32,12 @@ class ConnectionRecord(Base):
     external_id: Mapped[str | None] = mapped_column(String(100))
     external_name: Mapped[str | None] = mapped_column(String(200))
 
+    # Set only for providers where the customer registers the integration in
+    # their own system, so the credentials belong to them and not to us.
+    # Stored encrypted, like the tokens.
+    client_id: Mapped[str | None] = mapped_column(Text)
+    client_secret: Mapped[str | None] = mapped_column(Text)
+
     access_token: Mapped[str | None] = mapped_column(Text)
     refresh_token: Mapped[str | None] = mapped_column(Text)
     access_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
