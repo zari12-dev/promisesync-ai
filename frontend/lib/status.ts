@@ -80,6 +80,9 @@ export const REASON: Record<ReasonCode, string> = {
     "The PDF could not be read clearly enough to trust the figures without a check.",
   UNDERBILLED:
     "The supplier billed less than was agreed — worth confirming before paying.",
+  AMBIGUOUS_DEAL:
+    "A deal was agreed, but this order has several lines and the deal does not say "
+    + "which one it applies to. No figure is shown, because any figure would be a guess.",
 };
 
 export const REASON_LABEL: Record<ReasonCode, string> = {
@@ -88,6 +91,7 @@ export const REASON_LABEL: Record<ReasonCode, string> = {
   UNCONFIRMED_DEAL: "Deal not confirmed",
   LOW_CONFIDENCE: "Low read confidence",
   UNDERBILLED: "Underbilled",
+  AMBIGUOUS_DEAL: "Deal cannot be priced",
 };
 
 export const ACTION: Record<DecisionAction, { label: string; blurb: string }> = {

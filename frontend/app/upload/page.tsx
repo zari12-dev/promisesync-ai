@@ -7,7 +7,7 @@ import { pillClass, type Tone } from "@/lib/status";
 import { ErrorNote, InvoiceLink, SectionTitle, StatusPill } from "@/components/Bits";
 import type { FileOutcome, FileReport, UploadResponse } from "@/lib/types";
 
-const ACCEPT = ".csv,.pdf,.vtt";
+const ACCEPT = ".csv,.pdf,.vtt,.eml";
 
 const KINDS: { ext: string; title: string; detail: string }[] = [
   {
@@ -19,6 +19,12 @@ const KINDS: { ext: string; title: string; detail: string }[] = [
     ext: ".vtt",
     title: "Call transcripts",
     detail: "Teams or Zoom WEBVTT files. Credits, shortfalls and discounts are read out of them.",
+  },
+  {
+    ext: ".eml",
+    title: "Emails",
+    detail:
+      "A saved email thread. Promises written down are read the same way as ones said on a call.",
   },
   {
     ext: ".pdf",
@@ -145,7 +151,7 @@ export default function UploadPage() {
           >
             <p className="m-0 font-serif text-[22px]">Drop your files here</p>
             <p className="m-0 mt-2 text-mute text-[14px]">
-              .csv purchase orders · .vtt call transcripts · .pdf invoices
+              .csv purchase orders · .vtt calls · .eml emails · .pdf invoices
             </p>
 
             <input

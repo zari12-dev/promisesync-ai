@@ -186,3 +186,17 @@ class DashboardStats(BaseModel):
     total_billed: Decimal
     overbilled_amount: Decimal
     recovered_amount: Decimal
+
+
+class DocumentOut(BaseModel):
+    """One file kept as the evidence behind a number."""
+
+    id: int
+    filename: str
+    kind: str
+    content_type: str
+    size_bytes: int
+    invoice_number: str | None = None
+    po_number: str | None = None
+    uploaded_at: datetime | None = None
+    uploaded_by: str | None = None

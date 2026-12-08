@@ -32,7 +32,7 @@ from app.schemas.api import (
 from app.schemas.common import DealType, InvoiceStatus, ReasonCode, SourceType
 from app.schemas.deal import Deal
 from app.schemas.invoice import Invoice, InvoiceLine
-from app.schemas.purchase_order import PurchaseOrder
+from app.schemas.purchase_order import PurchaseOrder, PurchaseOrderLine
 
 ZERO = Decimal("0.00")
 
@@ -49,6 +49,15 @@ def po_to_domain(rec: PurchaseOrderRecord) -> PurchaseOrder:
         total_amount=rec.total_amount,
         status=rec.status,
         created_date=rec.created_date,
+        lines=[
+            PurchaseOrderLine(
+                description=line.description,
+                quantity=line.quantity,
+                unit_price=line.unit_price,
+                amount=line.amount,
+            )
+            for line in rec.lines
+        ],
     )
 
 
@@ -131,6 +140,16 @@ def po_out(rec: PurchaseOrderRecord) -> PurchaseOrderOut:
     )
 
 
+def _deduction_or_none(deal: Deal, po: PurchaseOrder | None) -> Decimal | None:
+    """The deduction, or None when it cannot be priced without guessing."""
+    if po is None:
+        return None
+    try:
+        return matching.deal_deduction(deal, po)
+    except matching.AmbiguousDeal:
+        return None
+
+
 def why_not_applicable(deal: Deal) -> str:
     """Plain English for the review page: did this deal count, and why not."""
     if matching.deal_is_applicable(deal):
@@ -147,6 +166,7 @@ def why_not_applicable(deal: Deal) -> str:
 
 def deal_out(rec: DealRecord, po: PurchaseOrder | None) -> DealOut:
     deal = deal_to_domain(rec)
+    ambiguous = po is not None and not matching.deal_is_computable(deal, po)
     return DealOut(
         id=rec.id,
         po_number=rec.po_number,
@@ -164,8 +184,14 @@ def deal_out(rec: DealRecord, po: PurchaseOrder | None) -> DealOut:
         buyer_quote=rec.buyer_quote,
         confidence=rec.confidence,
         applicable=matching.deal_is_applicable(deal),
-        reason=why_not_applicable(deal),
-        deduction=matching.deal_deduction(deal, po) if po is not None else None,
+        reason=(
+            f"Counted, but it cannot be priced: {po.po_number} has "
+            f"{len(po.lines)} lines and the shortfall does not say which one. "
+            "A person has to decide."
+            if ambiguous and matching.deal_is_applicable(deal)
+            else why_not_applicable(deal)
+        ),
+        deduction=_deduction_or_none(deal, po),
     )
 
 
@@ -250,6 +276,20 @@ def build_breakdown(
 
     for deal in deals:
         if not matching.deal_is_applicable(deal):
+            continue
+        if not matching.deal_is_computable(deal, po):
+            steps.append(
+                BreakdownStep(
+                    label=deal_label(deal, po),
+                    kind="note",
+                    note=(
+                        f"This order has {len(po.lines)} lines and the shortfall does "
+                        "not say which one it refers to, so it cannot be priced here. "
+                        "The invoice is held for review rather than given a figure "
+                        "that would be a guess."
+                    ),
+                )
+            )
             continue
         steps.append(
             BreakdownStep(

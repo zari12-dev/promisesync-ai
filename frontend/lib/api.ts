@@ -17,6 +17,7 @@ import type {
   Connection,
   PurchaseOrder,
   SyncResult,
+  StoredDocument,
   UploadResponse,
   User,
 } from "./types";
@@ -133,10 +134,20 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
+  invoiceDocuments: (invoiceNumber: string) =>
+    request<StoredDocument[]>(
+      `/api/invoices/${encodeURIComponent(invoiceNumber)}/documents`,
+    ),
+
+  documentUrl: (id: number) => `${API_URL}/api/documents/${id}/download`,
+
+  proofUrl: (invoiceNumber: string) =>
+    `${API_URL}/api/invoices/${encodeURIComponent(invoiceNumber)}/proof.html`,
+
   connections: () => request<Connection[]>("/api/connectors"),
 
   authorizeConnector: (provider: string, accountId = "") =>
-    request<{ authorize_url: string }>(
+    request<{ authorize_url: string; connected: boolean }>(
       `/api/connectors/${encodeURIComponent(provider)}/authorize`,
       {
         method: "POST",

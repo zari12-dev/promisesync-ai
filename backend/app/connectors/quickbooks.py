@@ -21,7 +21,7 @@ from app.connectors.base import (  # re-exported: callers import these from here
     TokenSet,
 )
 from app.core.config import settings
-from app.schemas.purchase_order import PurchaseOrder
+from app.schemas.purchase_order import PurchaseOrder, PurchaseOrderLine
 
 __all__ = ["ConnectorError", "TokenSet", "EXPIRY_MARGIN", "REQUEST_TIMEOUT"]
 
@@ -161,6 +161,43 @@ def _first_item_line(raw: dict) -> dict:
     return {"line": {}, "detail": {}}
 
 
+def _all_lines(raw: dict) -> list[PurchaseOrderLine]:
+    """Every goods line of the order.
+
+    Without these a shortfall on a multi-line order would be priced against the
+    order's single summary price, which is simply the wrong number.
+    """
+    lines: list[PurchaseOrderLine] = []
+
+    for entry in raw.get("Line", []) or []:
+        detail = entry.get("ItemBasedExpenseLineDetail") or entry.get(
+            "AccountBasedExpenseLineDetail"
+        )
+        if detail is None:
+            continue  # a subtotal or tax line, not goods
+
+        try:
+            quantity = int(detail.get("Qty") or 1)
+        except (TypeError, ValueError):
+            quantity = 1
+
+        amount = _money(entry.get("Amount", 0))
+        lines.append(
+            PurchaseOrderLine(
+                description=str(
+                    (detail.get("ItemRef") or {}).get("name")
+                    or entry.get("Description")
+                    or "Purchase order line"
+                )[:300],
+                quantity=max(quantity, 1),
+                unit_price=_money(detail.get("UnitPrice", amount)),
+                amount=amount,
+            )
+        )
+
+    return lines
+
+
 def to_purchase_order(raw: dict) -> PurchaseOrder | None:
     """One QuickBooks purchase order as our own schema, or None if unusable.
 
@@ -200,6 +237,7 @@ def to_purchase_order(raw: dict) -> PurchaseOrder | None:
         total_amount=total,
         status=str(raw.get("POStatus") or "Open")[:30],
         created_date=_as_date(raw.get("TxnDate")),
+        lines=_all_lines(raw),
     )
 
 

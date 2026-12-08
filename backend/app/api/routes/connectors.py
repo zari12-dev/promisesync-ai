@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import current_user
 from app.api.errors import ERROR_RESPONSES, api_error
-from app.connectors.base import ConnectorError
+from app.connectors.base import CLIENT_CREDENTIALS, ConnectorError
 from app.core.config import settings
 from app.core.database import get_session
 from app.models.user import UserRecord
@@ -29,6 +29,8 @@ def as_connection_out(provider: str, record=None) -> ConnectionOut:
         configured=connectors.is_configured(provider),
         status=record.status if record else "disconnected",
         company_id=record.external_id if record else None,
+        capability=connectors.capability(provider),
+        auth_style=connectors.auth_style(provider),
         needs_account_id=getattr(module, "NEEDS_ACCOUNT_ID", False),
         account_id_label=getattr(module, "ACCOUNT_ID_LABEL", ""),
         account_id_help=getattr(module, "ACCOUNT_ID_HELP", ""),
@@ -63,7 +65,23 @@ def authorize(
     session: Session = Depends(get_session),
     user: UserRecord = Depends(current_user),
 ) -> AuthorizeResponse:
-    """Where to send the person so the provider can ask them to approve us."""
+    """Where to send the person so the provider can ask them to approve us.
+
+    A provider that authenticates as itself has nobody to send anywhere, so it
+    is connected here and now instead, and no URL comes back.
+    """
+    account_id = (body.account_id if body else "") or ""
+
+    if connectors.auth_style(provider) == CLIENT_CREDENTIALS:
+        try:
+            connectors.connect_with_credentials(
+                session, user.org_id, user.id, provider, account_id
+            )
+        except ConnectorError as error:
+            raise api_error(400, "CONNECTOR_UNAVAILABLE", str(error)) from error
+        session.commit()
+        return AuthorizeResponse(authorize_url="", connected=True)
+
     try:
         url = connectors.start_authorisation(
             session,
@@ -128,15 +146,19 @@ def sync(
         raise api_error(409, "NOT_CONNECTED", "Connect that system first.")
 
     try:
-        result = connectors.sync_purchase_orders(session, connection)
+        result = connectors.sync(session, connection)
     except ConnectorError as error:
         raise api_error(502, "SYNC_FAILED", str(error)) from error
 
     return SyncResult(
         provider=provider,
-        saved=result["saved"],
-        updated=result["updated"],
-        rematched=result["rematched"],
+        capability=connectors.capability(provider),
+        saved=result.get("saved", []),
+        updated=result.get("updated", []),
+        transcripts=result.get("transcripts", []),
+        skipped=result.get("skipped", []),
+        deals_found=result.get("deals_found", 0),
+        rematched=result.get("rematched", []),
         connection=as_connection_out(provider, connection),
     )
 

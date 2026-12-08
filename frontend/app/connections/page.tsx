@@ -53,8 +53,9 @@ function ConnectionCard({
       </div>
 
       <p className="text-[14px] text-mute m-0 mt-2">
-        Reads purchase orders so invoices can be checked against them. Read-only —
-        nothing is ever written back to your books.
+        {connection.capability === "transcripts"
+          ? "Reads meeting transcripts and finds the promises made in them. Read-only — nothing is ever written back."
+          : "Reads purchase orders so invoices can be checked against them. Read-only — nothing is ever written back to your books."}
       </p>
 
       {!connection.configured ? (
@@ -96,7 +97,9 @@ function ConnectionCard({
           <dd className="m-0 nums">
             {connection.last_sync_at ? moment(connection.last_sync_at) : "Never"}
           </dd>
-          <dt className="text-mute">Orders last sync</dt>
+          <dt className="text-mute">
+            {connection.capability === "transcripts" ? "Read last sync" : "Orders last sync"}
+          </dt>
           <dd className="m-0 nums">{connection.purchase_orders_synced}</dd>
         </dl>
       ) : null}
@@ -112,12 +115,20 @@ function ConnectionCard({
       {result ? (
         <div className="card bg-greenbg mt-4">
           <p className="m-0 text-[14px]">
-            {result.saved.length} new purchase order(s), {result.updated.length} updated
+            {result.capability === "transcripts"
+              ? `${result.transcripts.length} transcript(s) read, ${result.deals_found} deal(s) found`
+              : `${result.saved.length} new purchase order(s), ${result.updated.length} updated`}
             {result.rematched.length > 0
               ? `, ${result.rematched.length} invoice(s) re-checked`
               : ""}
             .
           </p>
+          {result.skipped.length > 0 ? (
+            <p className="m-0 mt-1.5 text-[13px] text-mute">
+              {result.skipped.length} skipped — no PO number was mentioned, so there is
+              nothing to attach a deal to.
+            </p>
+          ) : null}
           {result.rematched.length > 0 ? (
             <p className="m-0 mt-2 text-[13px]">
               <Link href="/invoices" className="text-teal no-underline hover:underline">
@@ -166,10 +177,15 @@ function ConnectionCard({
             disabled={busy !== null || !connection.configured || accountMissing}
             onClick={() =>
               run("connect", async () => {
-                const { authorize_url } = await api.authorizeConnector(
+                const { authorize_url, connected } = await api.authorizeConnector(
                   connection.provider,
                   accountId.trim(),
                 );
+                if (connected || !authorize_url) {
+                  // Nobody to redirect: the provider authenticates as itself
+                  onChanged();
+                  return;
+                }
                 // Leaves our app: the provider asks the person to approve, then
                 // sends them back to /connections
                 window.location.href = authorize_url;
@@ -220,13 +236,36 @@ function ConnectionsBody() {
         ) : connections.length === 0 ? (
           <Empty title="No connectors are available in this build." />
         ) : (
-          connections.map((connection) => (
-            <ConnectionCard
-              key={connection.provider}
-              connection={connection}
-              onChanged={reload}
-            />
-          ))
+          <>
+            <SectionTitle>Accounting systems</SectionTitle>
+            {connections
+              .filter((c) => c.capability !== "transcripts")
+              .map((connection) => (
+                <ConnectionCard
+                  key={connection.provider}
+                  connection={connection}
+                  onChanged={reload}
+                />
+              ))}
+
+            <div className="mt-4">
+              <SectionTitle>Meetings and calls</SectionTitle>
+              <p className="text-[14px] text-mute mt-0 mb-4">
+                Transcripts are read after a meeting ends, and the promises in them are
+                found the same way as in a file you upload. Each platform needs
+                recording and transcription switched on.
+              </p>
+            </div>
+            {connections
+              .filter((c) => c.capability === "transcripts")
+              .map((connection) => (
+                <ConnectionCard
+                  key={connection.provider}
+                  connection={connection}
+                  onChanged={reload}
+                />
+              ))}
+          </>
         )}
       </div>
 

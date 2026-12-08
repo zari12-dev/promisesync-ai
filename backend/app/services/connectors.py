@@ -13,15 +13,37 @@ import httpx
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.connectors import netsuite, quickbooks
-from app.connectors.base import ConnectorError, TokenSet
+from app.connectors import google_meet, netsuite, quickbooks, teams, zoom
+from app.connectors.base import (
+    CLIENT_CREDENTIALS,
+    FIRST_SYNC_DAYS,
+    PURCHASE_ORDERS,
+    TRANSCRIPTS,
+    ConnectorError,
+    TokenSet,
+)
 from app.core.config import settings
 from app.core.crypto import decrypt, encrypt
 from app.models.connection import ConnectionRecord, OAuthStateRecord
 from app.schemas.audit import AuditEventType
 from app.services.ingest import log_event, rematch_for_po_numbers, upsert_purchase_orders
 
-PROVIDERS = {quickbooks.PROVIDER: quickbooks, netsuite.PROVIDER: netsuite}
+PROVIDERS = {
+    quickbooks.PROVIDER: quickbooks,
+    netsuite.PROVIDER: netsuite,
+    zoom.PROVIDER: zoom,
+    google_meet.PROVIDER: google_meet,
+    teams.PROVIDER: teams,
+}
+
+
+def capability(provider: str) -> str:
+    """What this provider supplies: purchase orders, or transcripts."""
+    return getattr(provider_module(provider), "CAPABILITY", PURCHASE_ORDERS)
+
+
+def auth_style(provider: str) -> str:
+    return getattr(provider_module(provider), "AUTH_STYLE", "redirect")
 
 STATE_TTL = timedelta(minutes=15)
 
@@ -39,6 +61,12 @@ def is_configured(provider: str) -> bool:
         return settings.quickbooks_configured
     if provider == netsuite.PROVIDER:
         return settings.netsuite_configured
+    if provider == zoom.PROVIDER:
+        return settings.zoom_configured
+    if provider == google_meet.PROVIDER:
+        return settings.google_configured
+    if provider == teams.PROVIDER:
+        return settings.teams_configured
     return False
 
 
@@ -103,6 +131,56 @@ def start_authorisation(
     )
     session.flush()
     return module.authorize_url(state, account_id)
+
+
+def connect_with_credentials(
+    session: Session,
+    org_id: int,
+    user_id: int,
+    provider: str,
+    account_id: str,
+    client: httpx.Client | None = None,
+) -> ConnectionRecord:
+    """Connect a provider that authenticates as itself rather than as a person.
+
+    Microsoft Teams works this way: a transcript needs an application
+    permission, which no user can consent to, so there is no consent screen to
+    send anyone to. Asking for a token is therefore the test — if it succeeds,
+    an administrator has already granted consent in Azure.
+    """
+    module = provider_module(provider)
+    if not is_configured(provider):
+        raise ConnectorError(
+            f"{module.DISPLAY_NAME} is not set up on this server. "
+            "The client id and secret have to be in backend/.env first."
+        )
+    if not (account_id or "").strip():
+        raise ConnectorError(f"{module.ACCOUNT_ID_LABEL} is required.")
+
+    tokens = module.request_token(account_id.strip(), client)
+
+    connection = get_connection(session, org_id, provider)
+    if connection is None:
+        connection = ConnectionRecord(org_id=org_id, provider=provider)
+        session.add(connection)
+
+    connection.status = "connected"
+    connection.external_id = account_id.strip()
+    connection.external_name = module.DISPLAY_NAME
+    connection.connected_by_user_id = user_id
+    connection.connected_at = datetime.now(timezone.utc)
+    connection.last_sync_error = None
+    _store_tokens(connection, tokens)
+
+    session.flush()
+    log_event(
+        session,
+        org_id,
+        AuditEventType.CONNECTOR_CONNECTED,
+        f"{module.DISPLAY_NAME} connected for tenant {account_id.strip()}.",
+        details={"provider": provider, "tenant": account_id.strip()},
+    )
+    return connection
 
 
 def claim_state(session: Session, state: str, provider: str) -> OAuthStateRecord:
@@ -197,7 +275,10 @@ def usable_access_token(
     """A token that is good right now, refreshing it first if it is not."""
     module = provider_module(connection.provider)
 
-    if connection.status != "connected" or not connection.refresh_token:
+    needs_refresh_token = auth_style(connection.provider) != CLIENT_CREDENTIALS
+    if connection.status != "connected" or (
+        needs_refresh_token and not connection.refresh_token
+    ):
         raise ConnectorError(f"{module.DISPLAY_NAME} is not connected.")
 
     expires_at = connection.access_expires_at
@@ -213,6 +294,13 @@ def usable_access_token(
         token = decrypt(connection.access_token)
         if token:
             return token
+
+    if auth_style(connection.provider) == CLIENT_CREDENTIALS:
+        # No refresh token exists in this flow; ask for a fresh access token
+        tokens = module.request_token(connection.external_id or "", client)
+        _store_tokens(connection, tokens)
+        session.flush()
+        return tokens.access_token
 
     refresh = decrypt(connection.refresh_token)
     if not refresh:
@@ -231,6 +319,34 @@ def usable_access_token(
 
 
 # ---------- pulling purchase orders in ----------
+
+def sync(
+    session: Session, connection: ConnectionRecord, client: httpx.Client | None = None
+) -> dict:
+    """Pull whatever this provider supplies, and re-check what it affects."""
+    if capability(connection.provider) == TRANSCRIPTS:
+        return sync_transcripts(session, connection, client)
+    return sync_purchase_orders(session, connection, client)
+
+
+def sync_transcripts(
+    session: Session, connection: ConnectionRecord, client: httpx.Client | None = None
+) -> dict:
+    """Read meeting transcripts and extract the deals promised in them."""
+    from app.services import transcripts as transcript_service
+
+    module = provider_module(connection.provider)
+    try:
+        token = usable_access_token(session, connection, client)
+        return transcript_service.sync_transcripts(
+            session, connection, module, token, client
+        )
+    except ConnectorError as error:
+        connection.status = "error"
+        connection.last_sync_error = str(error)
+        session.commit()
+        raise
+
 
 def sync_purchase_orders(
     session: Session, connection: ConnectionRecord, client: httpx.Client | None = None

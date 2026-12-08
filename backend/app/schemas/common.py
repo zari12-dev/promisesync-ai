@@ -20,6 +20,7 @@ class ReasonCode(str, Enum):
     UNCONFIRMED_DEAL = "UNCONFIRMED_DEAL"
     LOW_CONFIDENCE = "LOW_CONFIDENCE"
     UNDERBILLED = "UNDERBILLED"
+    AMBIGUOUS_DEAL = "AMBIGUOUS_DEAL"
 
 
 class DealType(str, Enum):

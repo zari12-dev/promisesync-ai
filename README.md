@@ -60,7 +60,22 @@ pytest
 3. **Extraction** (`app/extraction/deals.py`) finds credits, shortfalls and percentage discounts in the supplier's own words. A deal is only created when the quote appears word for word in the transcript.
 4. **Rules** (`app/rules/matching.py`) decide the status. The first rule that matches wins: no PO, overbilled, a deal neither firm nor accepted, low read confidence, underbilled, otherwise verified.
 5. **Review** on `/invoices/{invoice_number}`: the arithmetic, the matched purchase order, every deal with its quote, and the one decision the status allows.
-6. **Audit** on `/audit`: every document read, deal found, match computed and decision taken. Rows are only added, never changed.
+6. **Audit** on `/audit`: every document read, deal found, match computed and decision
+   taken. The table is append-only, enforced by database triggers rather than by
+   convention: UPDATE and DELETE are both refused, including from a direct connection.
+
+### When a deal cannot be priced
+
+A shortfall is priced as the missing units times a unit price. On a single-line order
+that is exact. On an itemised order — which is what an ERP connector usually returns —
+"we only have 90 units" does not say which line it refers to, and the lines have
+different prices.
+
+Rather than produce a figure it cannot stand behind, the invoice is held with reason
+`AMBIGUOUS_DEAL` and **no expected amount or variance is shown**. This check runs before
+the overbilled rule, so an invoice is never accused of being overbilled against an
+expected amount that silently dropped a deduction. Flat credits and percentage discounts
+are unaffected: neither needs to know which line it applies to.
 
 ## Organisations and accounts
 
@@ -91,6 +106,38 @@ because it may have leaked.
 Failed sign-ins are counted per email and per address over a rolling 15 minutes: 8
 failures locks that email out, 20 from one address locks the address. A lockout blocks
 the correct password too, otherwise it would only inconvenience the real owner.
+
+## Evidence and proof
+
+Every uploaded file is kept, exactly as it arrived, against the organisation that
+uploaded it — including files the parsers rejected, since those are often the ones
+someone needs to look at. The bytes live in the `documents` table: for invoice PDFs and
+CSV exports that is simpler than a second system to configure, and it inherits the
+database's backups. Nothing but that table reads the bytes, so moving to object storage
+later is a change in one place.
+
+`GET /api/invoices/{invoice_number}/proof.html` produces an **audit proof**: one
+self-contained page holding the invoice, the matched purchase order, every deal with its
+verbatim quote, the arithmetic, the decision, the SHA-256 of each source file, the audit
+trail, and the thresholds the rules applied. No stylesheet, script or font is fetched, so
+it still renders years later on a machine with no network, and it prints to PDF from any
+browser. `/proof` returns the same content as JSON. Generating one is itself recorded as
+`AUDIT_PROOF_GENERATED`.
+
+## Deals written in an email
+
+`.eml` files are read alongside call transcripts. An email is turned into the same shape
+as a transcript, so the deal extractor and matching rules are the ones already in use — a
+promise means the same thing whether it was spoken or written.
+
+Which side is which is decided by the sender's domain: anyone writing from your
+organisation's own domain is the buyer, everyone else is the supplier. Quoted history and
+signatures are dropped, so a promise is not found again in every reply that repeats it.
+
+A promise found in a single email is **shown but not counted**, because the extractor
+needs the buyer's acceptance near it and one email carries only one side. The invoice
+goes to review rather than being verified automatically — the safe outcome, and the same
+one an unconfirmed deal on a call produces.
 
 ## Connecting an ERP
 
@@ -147,6 +194,47 @@ supplies the item, quantity and unit price, and the total stays the order's own.
 Serving several customers from one integration record needs an Intuit-style partner
 arrangement with NetSuite; for a single account, the credentials above are that account's
 own.
+
+## Meetings and calls
+
+Zoom, Microsoft Teams and Google Meet can be connected so transcripts arrive by
+themselves. A fetched transcript is turned into the same shape an uploaded `.vtt`
+produces, then handed to the deal extractor and matching rules already in use — a
+promise means the same thing however it reached us. The transcript itself is kept as
+evidence, and re-syncing the same meeting adds nothing.
+
+| Platform | App registration | Hard requirement |
+| --- | --- | --- |
+| **Zoom** | marketplace.zoom.us → Develop → Build App → General App | Pro plan or above, cloud recording **and** audio transcription on |
+| **Google Meet** | Google Cloud project with the Meet API enabled, plus an OAuth client | Workspace plan that includes transcripts |
+| **Microsoft Teams** | Azure app registration | See below — this one is different |
+
+**Teams does not redirect anyone.** Reading a transcript needs the Graph *application*
+permission `OnlineMeetingTranscript.Read.All`, which no user can consent to, so there is
+no consent screen to send someone to. The app authenticates as itself against a tenant,
+and you enter the tenant ID instead of approving a link.
+
+Admin consent alone is not enough, and this is the step that catches almost everyone: a
+Teams administrator must also create and grant an application access policy, or Graph
+answers 403 even though the permission shows as granted.
+
+    New-CsApplicationAccessPolicy -Identity PromiseSync -AppIds "<client-id>"
+    Grant-CsApplicationAccessPolicy -PolicyName PromiseSync -Global
+
+**Real transcripts have no header.** The uploaded-file parser expects a hand-written
+`NOTE Teams call, ... Buyer: ... Supplier: ...` line, which no platform writes. The
+metadata comes from the API response instead, and `app/parsers/meeting_transcript.py`
+joins the two.
+
+**Which side is which** is a heuristic: a speaker whose display name matches someone with
+an account in your organisation is the buyer, everyone else is the supplier. Someone
+attending under a different display name will be read as the supplier. It fails safe — a
+buyer line misread that way produces a deal with no acceptance, which is shown but not
+counted, so the invoice goes to a person rather than being settled on a guess.
+
+**Syncing is manual for now.** Transcripts appear after a meeting ends, so the clean
+design is webhooks, which need a public HTTPS URL. Until this is deployed, Sync now
+fetches everything since the last sync.
 
 **Signup is currently open** — anyone who can reach the API can register. That is
 fine on localhost, but it must be closed before this is deployed anywhere.

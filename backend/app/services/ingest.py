@@ -14,7 +14,8 @@ from app.extraction.deals import extract_deals
 from app.models.audit_event import AuditEventRecord
 from app.models.deal import DealRecord
 from app.models.invoice import InvoiceLineRecord, InvoiceRecord
-from app.models.purchase_order import PurchaseOrderRecord
+from app.models.purchase_order import PurchaseOrderLineRecord, PurchaseOrderRecord
+from app.parsers.email_thread import parse_email_thread
 from app.parsers.invoice_pdf import parse_invoice_pdf
 from app.parsers.po_csv import parse_po_csv
 from app.parsers.transcript import parse_transcript
@@ -22,11 +23,12 @@ from app.rules import matching
 from app.schemas.api import FileReport, UploadResponse
 from app.schemas.audit import AuditEventType
 from app.schemas.common import InvoiceStatus
+from app.services import documents
 from app.services.mapping import deal_to_domain, invoice_to_domain, po_to_domain
 
 # Files are handled in this order whatever order they arrive in, so that
 # purchase orders and deals are already saved before any invoice is matched.
-KIND_ORDER = {"purchase_orders": 0, "transcript": 1, "invoice": 2, "unknown": 3}
+KIND_ORDER = {"purchase_orders": 0, "transcript": 1, "email": 1, "invoice": 2, "unknown": 3}
 
 
 def kind_of(filename: str) -> str:
@@ -36,6 +38,8 @@ def kind_of(filename: str) -> str:
         return "purchase_orders"
     if lower.endswith(".vtt"):
         return "transcript"
+    if lower.endswith(".eml"):
+        return "email"
     if lower.endswith(".pdf"):
         return "invoice"
     return "unknown"
@@ -88,29 +92,32 @@ def upsert_purchase_orders(
             )
         )
         if existing is None:
-            session.add(
-                PurchaseOrderRecord(
-                    org_id=org_id,
-                    po_number=po.po_number,
-                    vendor=po.vendor,
-                    item=po.item,
-                    quantity=po.quantity,
-                    unit_price=po.unit_price,
-                    total_amount=po.total_amount,
-                    status=po.status,
-                    created_date=po.created_date,
-                )
-            )
+            existing = PurchaseOrderRecord(org_id=org_id, po_number=po.po_number)
+            session.add(existing)
             saved.append(po.po_number)
         else:
-            existing.vendor = po.vendor
-            existing.item = po.item
-            existing.quantity = po.quantity
-            existing.unit_price = po.unit_price
-            existing.total_amount = po.total_amount
-            existing.status = po.status
-            existing.created_date = po.created_date
             updated.append(po.po_number)
+
+        existing.vendor = po.vendor
+        existing.item = po.item
+        existing.quantity = po.quantity
+        existing.unit_price = po.unit_price
+        existing.total_amount = po.total_amount
+        existing.status = po.status
+        existing.created_date = po.created_date
+
+        # Replace the lines outright: a re-sync is the authority on them
+        existing.lines.clear()
+        for number, line in enumerate(po.lines, start=1):
+            existing.lines.append(
+                PurchaseOrderLineRecord(
+                    line_number=number,
+                    description=line.description,
+                    quantity=line.quantity,
+                    unit_price=line.unit_price,
+                    amount=line.amount,
+                )
+            )
 
     session.flush()
     return saved, updated
@@ -154,33 +161,16 @@ def save_purchase_orders(
 
 # ---------- transcripts and the deals inside them ----------
 
-def save_deals(session: Session, org_id: int, content: bytes, filename: str) -> FileReport:
-    """Read a Teams or Zoom transcript and save the deals found in it."""
-    transcript = parse_transcript(content, filename)
-    if not transcript.ok:
-        return FileReport(
-            filename=filename,
-            kind="transcript",
-            ok=False,
-            outcome="rejected",
-            message="The transcript could not be read.",
-            errors=transcript.errors,
-        )
+def save_extracted_deals(session: Session, org_id: int, transcript, deals: list) -> int:
+    """Save deals found in a transcript, skipping ones already held.
 
-    raw_text = content.decode("utf-8-sig", errors="replace")
-    deals = extract_deals(transcript, raw_text)
-
-    if transcript.po_number is None:
-        return FileReport(
-            filename=filename,
-            kind="transcript",
-            ok=False,
-            outcome="rejected",
-            message="No PO number was mentioned in the call or in the file name.",
-            errors=["Cannot attach deals to a purchase order without a PO number"],
-        )
-
+    Shared by the upload path and by the Zoom, Teams and Meet connectors, so a
+    promise is stored and audited identically however it reached us. The unique
+    constraint on (org, source file, type, quote) is what makes re-syncing the
+    same meeting harmless.
+    """
     added = 0
+
     for deal in deals:
         already = session.scalar(
             select(DealRecord).where(
@@ -192,6 +182,7 @@ def save_deals(session: Session, org_id: int, content: bytes, filename: str) -> 
         )
         if already is not None:
             continue
+
         session.add(
             DealRecord(
                 org_id=org_id,
@@ -212,12 +203,13 @@ def save_deals(session: Session, org_id: int, content: bytes, filename: str) -> 
             )
         )
         added += 1
+
         log_event(
             session,
             org_id,
             AuditEventType.DEAL_EXTRACTED,
-            f"{deal.deal_type.value.replace('_', ' ').title()} found in {filename}, "
-            f"said by {deal.supplier_speaker}.",
+            f"{deal.deal_type.value.replace('_', ' ').title()} found in "
+            f"{deal.source_file}, said by {deal.supplier_speaker}.",
             po_number=deal.po_number,
             details={
                 "quote": deal.quote,
@@ -227,6 +219,64 @@ def save_deals(session: Session, org_id: int, content: bytes, filename: str) -> 
                 "confidence": f"{deal.confidence:.2f}",
             },
         )
+
+    session.flush()
+    return added
+
+
+def save_email_deals(
+    session: Session, org_id: int, content: bytes, filename: str, org_domain: str = ""
+) -> FileReport:
+    """Read an email and save the deals promised in it.
+
+    The email is turned into the same shape as a call transcript, so the deal
+    extractor and the matching rules are the ones already in use — a promise
+    means the same thing whether it was said on a call or written down.
+    """
+    return save_deals(
+        session,
+        org_id,
+        content,
+        filename,
+        transcript=parse_email_thread(content, filename, org_domain),
+        kind="email",
+    )
+
+
+def save_deals(
+    session: Session,
+    org_id: int,
+    content: bytes,
+    filename: str,
+    transcript=None,
+    kind: str = "transcript",
+) -> FileReport:
+    """Read a Teams or Zoom transcript and save the deals found in it."""
+    transcript = transcript if transcript is not None else parse_transcript(content, filename)
+    if not transcript.ok:
+        return FileReport(
+            filename=filename,
+            kind=kind,
+            ok=False,
+            outcome="rejected",
+            message="The transcript could not be read.",
+            errors=transcript.errors,
+        )
+
+    raw_text = content.decode("utf-8-sig", errors="replace")
+    deals = extract_deals(transcript, raw_text)
+
+    if transcript.po_number is None:
+        return FileReport(
+            filename=filename,
+            kind=kind,
+            ok=False,
+            outcome="rejected",
+            message="No PO number was mentioned in the call or in the file name.",
+            errors=["Cannot attach deals to a purchase order without a PO number"],
+        )
+
+    added = save_extracted_deals(session, org_id, transcript, deals)
 
     session.flush()
     log_event(
@@ -248,7 +298,7 @@ def save_deals(session: Session, org_id: int, content: bytes, filename: str) -> 
 
     return FileReport(
         filename=filename,
-        kind="transcript",
+        kind=kind,
         ok=True,
         outcome="saved" if added else "duplicate" if deals else "saved",
         message=message,
@@ -470,9 +520,17 @@ def rematch_for_po_numbers(session: Session, org_id: int, po_numbers: set[str]) 
 # ---------- the whole upload ----------
 
 def ingest_files(
-    session: Session, org_id: int, files: list[tuple[str, bytes]]
+    session: Session,
+    org_id: int,
+    files: list[tuple[str, bytes]],
+    user_id: int | None = None,
+    org_domain: str = "",
 ) -> UploadResponse:
-    """Save every uploaded file, then re-match every invoice it could affect."""
+    """Save every uploaded file, then re-match every invoice it could affect.
+
+    The file itself is kept too, so the evidence behind a decision can be
+    produced months later.
+    """
     ordered = sorted(files, key=lambda f: KIND_ORDER[kind_of(f[0])])
 
     reports: list[FileReport] = []
@@ -484,6 +542,8 @@ def ingest_files(
             report = save_purchase_orders(session, org_id, content, filename)
         elif kind == "transcript":
             report = save_deals(session, org_id, content, filename)
+        elif kind == "email":
+            report = save_email_deals(session, org_id, content, filename, org_domain)
         elif kind == "invoice":
             report = save_invoice(session, org_id, content, filename)
         else:
@@ -492,11 +552,26 @@ def ingest_files(
                 kind="unknown",
                 ok=False,
                 outcome="rejected",
-                message="Only .csv (purchase orders), .pdf (invoices) and .vtt "
-                "(call transcripts) can be read.",
+                message="Only .csv (purchase orders), .pdf (invoices), .vtt "
+                "(call transcripts) and .eml (emails) can be read.",
                 errors=["Unsupported file type"],
             )
         reports.append(report)
+
+        # Keep the file whatever the parser made of it: a rejected file is often
+        # exactly the one someone needs to look at
+        if kind != "unknown":
+            documents.store(
+                session,
+                org_id,
+                filename,
+                kind,
+                content,
+                user_id=user_id,
+                invoice_number=report.invoice_number,
+                po_number=report.po_numbers[0] if report.po_numbers else None,
+            )
+
         if report.ok:
             touched_pos.update(report.po_numbers)
 

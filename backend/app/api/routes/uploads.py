@@ -21,7 +21,7 @@ router = APIRouter(
 
 @router.post("", response_model=UploadResponse)
 async def upload_documents(
-    files: list[UploadFile] = File(..., description=".csv, .pdf or .vtt files"),
+    files: list[UploadFile] = File(..., description=".csv, .pdf, .vtt or .eml files"),
     session: Session = Depends(get_session),
     user: UserRecord = Depends(current_user),
 ) -> UploadResponse:
@@ -69,6 +69,13 @@ async def upload_documents(
     if not payload:
         return UploadResponse(reports=oversize, invoices_touched=[])
 
-    response = ingest_files(session, user.org_id, payload)
+    response = ingest_files(
+        session,
+        user.org_id,
+        payload,
+        user_id=user.id,
+        # Decides who is the buyer in an email thread: our own domain
+        org_domain=user.email.partition('@')[2],
+    )
     response.reports = oversize + response.reports
     return response

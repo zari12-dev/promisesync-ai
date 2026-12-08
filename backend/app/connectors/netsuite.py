@@ -27,7 +27,7 @@ from app.connectors.base import (  # re-exported: callers import these from here
     TokenSet,
 )
 from app.core.config import settings
-from app.schemas.purchase_order import PurchaseOrder
+from app.schemas.purchase_order import PurchaseOrder, PurchaseOrderLine
 
 __all__ = ["ConnectorError", "TokenSet", "EXPIRY_MARGIN", "REQUEST_TIMEOUT"]
 
@@ -215,23 +215,37 @@ def rows_to_purchase_orders(rows: list[dict]) -> list[PurchaseOrder]:
 
     for row in rows:
         number = str(row.get("po_number") or "").strip()
-        if not number or number in orders:
+        if not number:
             continue  # no number means nothing to match an invoice against
 
         try:
-            quantity = int(float(row.get("quantity") or 1))
+            quantity = max(int(float(row.get("quantity") or 1)), 1)
         except (TypeError, ValueError):
             quantity = 1
+
+        unit_price = _money(row.get("unit_price"))
+        line = PurchaseOrderLine(
+            description=str(row.get("item") or "Purchase order line")[:300],
+            quantity=quantity,
+            unit_price=unit_price,
+            amount=(unit_price * quantity).quantize(Decimal("0.01")),
+        )
+
+        if number in orders:
+            # Another line of an order already seen
+            orders[number].lines.append(line)
+            continue
 
         orders[number] = PurchaseOrder(
             po_number=number,
             vendor=str(row.get("vendor") or "Unknown vendor")[:200],
-            item=str(row.get("item") or "Purchase order line")[:300],
-            quantity=max(quantity, 1),
-            unit_price=_money(row.get("unit_price")),
+            item=line.description,
+            quantity=quantity,
+            unit_price=unit_price,
             total_amount=_money(row.get("total_amount")),
             status=str(row.get("status") or "Open")[:30],
             created_date=_as_date(row.get("created_date")),
+            lines=[line],
         )
 
     return list(orders.values())
