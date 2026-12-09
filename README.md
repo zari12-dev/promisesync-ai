@@ -7,6 +7,12 @@ Checks each supplier invoice against the purchase order, the deals agreed in ema
 - `backend/` - Python + FastAPI
 - `frontend/` - Next.js + TypeScript + Tailwind
 
+## Testing it by hand
+
+See [TESTING.md](TESTING.md) — every feature, where to find it, what to do and what you
+should see, in an order that builds on itself. It also says plainly what cannot be
+tested until the app is deployed.
+
 ## Deploying
 
 See [DEPLOYMENT.md](DEPLOYMENT.md). It runs free on Supabase, Render and Vercel with
