@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 
 import app.models  # noqa: F401  (registers every table with SQLAlchemy)
 from app.api.routes import (
+    access,
     auth,
     connectors,
     documents,
@@ -77,6 +78,7 @@ async def validation_error(_request, exc: RequestValidationError) -> JSONRespons
 
 app.include_router(health.router)
 app.include_router(auth.router, prefix="/api")
+app.include_router(access.router, prefix="/api")
 app.include_router(connectors.router, prefix="/api")
 app.include_router(documents.router, prefix="/api")
 app.include_router(uploads.router, prefix="/api")

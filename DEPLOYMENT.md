@@ -72,8 +72,13 @@ to apply, then asks. Against a different database, pass `--url "postgresql://...
 | `ENCRYPTION_KEY` | from step 1 |
 | `ENVIRONMENT` | `production` |
 | `ALLOW_OPEN_SIGNUP` | `false` |
+| `ADMIN_EMAILS` | your own address — who may decide access requests |
 | `MAX_UPLOAD_MB` | `4` |
 | `FRONTEND_ORIGIN` | leave blank — step 5 fills it |
+
+`ADMIN_EMAILS` is comma-separated. Leave it out and nobody can review access
+requests, which is the safe way round but means the `/request-access` queue is
+never read — so set it to at least your own address.
 
 6. Deploy. Note the URL, e.g. `https://promisesync-api.vercel.app`
 

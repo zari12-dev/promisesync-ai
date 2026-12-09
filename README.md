@@ -260,6 +260,21 @@ true, which is right for local development. **Set it to false anywhere reachable
 people then join an existing organisation with an invite code, which keeps working
 either way.
 
+**How a company with no colleague gets in.** An invite code is no use to somebody
+who has never heard of us, so `/request-access` is the front door: they leave their
+name, company and email, and nothing at all is created. An admin sees the queue at
+`/access-requests` and either approves — which creates the organisation and emails
+them its invite code — or declines, which sends nothing.
+
+Who counts as an admin is `ADMIN_EMAILS`, a comma-separated list. Left empty, nobody
+does: an unset admin list must never mean every signed-in customer. To everybody
+else those routes answer 404 rather than 403, so finding the URL tells you nothing
+about who holds the keys.
+
+Approving never sets a password. It hands over an invite code, and the person
+chooses their own — which is also why nothing breaks when `ALLOW_OPEN_SIGNUP` is
+false, since joining by code always works.
+
 ## Logs, and finding one request again
 
 `EMAIL_BACKEND`'s neighbour here is `ENVIRONMENT`, which also decides the log format:

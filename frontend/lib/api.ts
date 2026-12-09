@@ -7,6 +7,8 @@
  */
 
 import type {
+  AccessRequest,
+  Approval,
   AuditEvent,
   DashboardStats,
   Deal,
@@ -266,6 +268,31 @@ export const api = {
         limit: options.limit ?? 200,
       })}`,
     ),
+
+  requestAccess: (body: {
+    full_name: string;
+    organisation_name: string;
+    email: string;
+    note?: string;
+  }) =>
+    request<{ detail: string }>("/api/access-requests", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+
+  accessRequests: (status?: string) =>
+    request<AccessRequest[]>(`/api/access-requests${query({ status })}`),
+
+  approveAccess: (id: number) =>
+    request<Approval>(`/api/access-requests/${id}/approve`, { method: "POST" }),
+
+  declineAccess: (id: number, reason?: string) =>
+    request<void>(`/api/access-requests/${id}/decline`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: reason || null }),
+    }),
 
   upload: (files: File[]) => {
     const form = new FormData();

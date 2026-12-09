@@ -14,7 +14,14 @@ const NAV = [
 ];
 
 /** Pages that get no navigation: you are not signed in yet. */
-const BARE_PATHS = ["/login", "/signup", "/forgot-password", "/reset-password", "/verify-email"];
+const BARE_PATHS = [
+  "/login",
+  "/signup",
+  "/forgot-password",
+  "/reset-password",
+  "/verify-email",
+  "/request-access",
+];
 
 export function Mark({ className = "" }: { className?: string }) {
   return (

@@ -202,13 +202,27 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
           </>
         ) : (
           <>
-            No account yet?{" "}
+            Have an invite code?{" "}
             <Link href="/signup" className="text-teal no-underline hover:underline">
-              Create one
+              Create an account
             </Link>
           </>
         )}
       </p>
+
+      {/* Without this, a company with no colleague to ask has no way in at
+          all: an invite code is the only door, and nobody to get one from. */}
+      {signup ? null : (
+        <p className="text-[14px] text-mute mt-2 text-center">
+          New company?{" "}
+          <Link
+            href="/request-access"
+            className="text-teal no-underline hover:underline"
+          >
+            Request access
+          </Link>
+        </p>
+      )}
     </div>
   );
 }

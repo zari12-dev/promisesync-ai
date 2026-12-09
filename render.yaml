@@ -60,6 +60,12 @@ services:
       - key: RESEND_API_KEY
         sync: false
 
+      # Who may read and decide access requests, comma separated. Left empty
+      # nobody can, which is the safe way round: an unset admin list must
+      # never mean every signed-in customer. Set it to your own address.
+      - key: ADMIN_EMAILS
+        sync: false
+
       - key: QUICKBOOKS_CLIENT_ID
         sync: false
       - key: QUICKBOOKS_CLIENT_SECRET

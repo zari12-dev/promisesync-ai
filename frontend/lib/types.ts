@@ -248,3 +248,25 @@ export interface StoredDocument {
   uploaded_at: string | null;
   uploaded_by: string | null;
 }
+
+/** Somebody asking to be let in, and what was decided. */
+export interface AccessRequest {
+  id: number;
+  full_name: string;
+  organisation_name: string;
+  email: string;
+  note: string | null;
+  status: "pending" | "approved" | "declined";
+  created_at: string;
+  decided_at: string | null;
+  decided_by: string | null;
+  decision_note: string | null;
+  invite_code: string | null;
+}
+
+/** What comes back when a request is approved. */
+export interface Approval {
+  organisation_name: string;
+  invite_code: string;
+  email_sent: boolean;
+}

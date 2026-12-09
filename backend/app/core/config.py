@@ -18,6 +18,11 @@ class Settings(BaseSettings):
     # people join by invite code instead.
     allow_open_signup: bool = True
 
+    # Who may read and decide access requests, comma separated. There is no
+    # role system: this is the whole of it, and it is deliberately a setting
+    # rather than a database flag so it cannot be granted from inside the app.
+    admin_emails: str = ""
+
     # How the session cookie is scoped. Left empty it is worked out from the
     # environment, which is almost always what you want — see session_samesite.
     cookie_samesite: str = ""
@@ -105,6 +110,11 @@ class Settings(BaseSettings):
     def session_cookie_secure(self) -> bool:
         """HTTPS-only outside development, and always when SameSite is none."""
         return not self.is_development or self.session_samesite == "none"
+
+    @property
+    def admin_email_set(self) -> set[str]:
+        """Lower-cased admin addresses."""
+        return {e.strip().lower() for e in self.admin_emails.split(",") if e.strip()}
 
     @property
     def allowed_origins(self) -> list[str]:
