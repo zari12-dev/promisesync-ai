@@ -195,7 +195,7 @@ the buyer and who the supplier.
 | --- | --- |
 | Upload the same invoice **again** | Recognised as a duplicate, not counted twice |
 | Upload a `.docx` or an image | Refused, naming what it accepts. The file picker filters these out, so choose **All files** in the dialog to force one through |
-| Upload a file over **10 MB** | Refused |
+| Upload a file over **4 MB** | Refused **before** anything is sent, naming the file and its size |
 
 **Order does not matter.** Upload the invoices first and the transcripts after — the
 invoices are re-checked automatically when new evidence arrives. Worth trying, because

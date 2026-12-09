@@ -7,7 +7,11 @@ class Settings(BaseSettings):
     app_name: str = "PromiseSync AI"
     environment: str = "development"
     frontend_origin: str = "http://localhost:3000"
-    max_upload_mb: int = 10
+    # 4, not 10, because the app is deployed on a serverless host that refuses
+    # any request body over 4.5 MB before our code ever runs — the caller would
+    # get a bare "413 payload too large" with nobody left to explain it. Raise
+    # it when self-hosting, where no such ceiling exists.
+    max_upload_mb: int = 4
 
     # Whether anyone reaching the API may start a new organisation. True is right
     # for local development; set ALLOW_OPEN_SIGNUP=false anywhere reachable, and

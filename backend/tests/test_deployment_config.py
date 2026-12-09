@@ -211,3 +211,100 @@ def test_every_setting_the_app_reads_is_declared():
     missing = sorted(set(Settings.model_fields) - declared - exempt)
 
     assert not missing, f"render.yaml never declares: {', '.join(missing)}"
+
+
+# ---------- deploying to Vercel ----------
+#
+# Vercel is serverless: there is no startup moment, the filesystem is read-only
+# and a request body over 4.5 MB is refused before our code runs. Each of those
+# shapes something here, so each gets a test.
+
+import json
+
+BACKEND = pathlib.Path(__file__).resolve().parents[1]
+
+# Vercel's documented hard limit on a request or response body
+VERCEL_BODY_CEILING_MB = 4.5
+
+
+def test_the_entrypoint_exposes_the_application():
+    """Vercel routes every request to a top-level `app` it finds by filename."""
+    import index
+
+    from app.main import app as real
+
+    assert index.app is real, "index.py must expose the real application"
+
+
+def test_the_entrypoint_is_a_name_vercel_looks_for():
+    names = {"app.py", "index.py", "server.py", "main.py", "wsgi.py", "asgi.py"}
+
+    found = {p.name for p in BACKEND.glob("*.py")} & names
+
+    assert found, f"none of {sorted(names)} exists at the project root"
+
+
+def test_the_python_version_is_pinned_and_supported():
+    """An unsupported pin is ignored silently and you get 3.12 instead."""
+    pin = (BACKEND / ".python-version").read_text(encoding="utf-8").strip()
+
+    assert pin in {"3.12", "3.13", "3.14"}, f"Vercel does not offer Python {pin}"
+
+
+def test_the_upload_limit_fits_under_what_the_host_will_carry():
+    """Above Vercel's ceiling the request dies before we can explain why.
+
+    Our own limit must sit below it, so an oversized file gets our sentence
+    rather than the platform's bare 413.
+    """
+    from app.core.config import Settings
+
+    # The shipped default, not this machine's .env: a deployment that never
+    # sets MAX_UPLOAD_MB is exactly the one that must not break.
+    default = Settings.model_fields["max_upload_mb"].default
+
+    assert default < VERCEL_BODY_CEILING_MB, (
+        f"the default MAX_UPLOAD_MB={default} exceeds Vercel's "
+        f"{VERCEL_BODY_CEILING_MB} MB ceiling; uploads would fail opaquely"
+    )
+
+
+def test_the_function_config_is_valid_and_names_the_entrypoint():
+    config = json.loads((BACKEND / "vercel.json").read_text(encoding="utf-8"))
+
+    functions = config.get("functions", {})
+    assert functions, "vercel.json declares no function"
+    for path in functions:
+        assert (BACKEND / path).exists(), f"vercel.json points at a missing {path}"
+    for settings_for in functions.values():
+        # Hobby allows up to 300s; asking for more fails the deploy
+        assert settings_for.get("maxDuration", 1) <= 300
+
+
+def test_tests_and_secrets_are_not_bundled():
+    """The bundle includes every reachable file, with no tree-shaking."""
+    ignored = {
+        line.strip().rstrip("/")
+        for line in (BACKEND / ".vercelignore").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    }
+
+    for unwanted in ("tests", ".env", ".venv"):
+        assert unwanted in ignored, f".vercelignore must exclude {unwanted}"
+
+
+def test_nothing_writes_to_disk_at_runtime():
+    """Vercel's filesystem is read-only apart from a temporary /tmp.
+
+    Uploaded documents are held in the database as bytes, which is what makes
+    a serverless host workable at all. If that ever changes to a file path,
+    this test should fail and the host choice has to be revisited.
+    """
+    from app.models.document import DocumentRecord
+
+    columns = {c.name for c in DocumentRecord.__table__.columns}
+
+    assert "content" in columns, "documents must be stored in the database"
+    assert not {"path", "file_path", "storage_path"} & columns, (
+        "a document now points at a file on disk, which a read-only host cannot keep"
+    )

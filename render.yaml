@@ -33,7 +33,7 @@ services:
       - key: ENVIRONMENT
         value: production
       - key: MAX_UPLOAD_MB
-        value: "10"
+        value: "10"  # Render streams the body, so no 4.5 MB ceiling here
       # Nobody may start a new organisation on a reachable deployment;
       # colleagues join with an invite code instead
       - key: ALLOW_OPEN_SIGNUP

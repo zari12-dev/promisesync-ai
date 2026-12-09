@@ -1,150 +1,175 @@
 # Deploying PromiseSync AI
 
-Free, and no payment card is needed anywhere:
+Everything on **Vercel**, free, and no payment card:
 
-| Part | Host | Cost |
+| Part | Where | Cost |
 | --- | --- | --- |
 | Database | Supabase — the one you already have | Free |
-| API | Render, Docker web service | Free |
-| Frontend | Vercel | Free |
+| API | Vercel project #1, root directory `backend` | Free |
+| App | Vercel project #2, root directory `frontend` | Free |
 
-Everything deploys from this GitHub repository. Nothing is built on your machine.
+Two projects from one repository. Vercel runs the API as a Python function and
+the app as Next.js.
+
+> **Vercel's free Hobby plan is for non-commercial use only.** Fine while you are
+> building and demonstrating. Before charging anyone you need Vercel Pro, or move
+> the API to a host you pay for. Nothing in the code changes either way.
+
+`render.yaml` and `backend/Dockerfile` are still in the repository if you ever want
+Render or a container host instead. Nothing here depends on them.
+
+---
+
+## What serverless changes
+
+Three things are genuinely different from an ordinary server. None is a bug, and
+each is handled:
+
+| | What it means |
+| --- | --- |
+| **4 MB uploads** | Vercel refuses any request body over 4.5 MB *before* your code runs, so the app's own limit is 4 MB and the browser checks the size first. The person gets a sentence naming the file, not a bare "413". |
+| **Migrations are a step you take** | There is no startup moment, so `alembic upgrade head` cannot run on boot. You run `scripts/migrate.py` yourself, before deploying code that needs the new tables. |
+| **Cold starts** | The first request after a quiet spell takes a few seconds. |
+
+Uploaded documents are stored in the database, not on disk, which is what makes a
+read-only host workable at all.
 
 ---
 
 ## 1. Generate the production encryption key
 
-**Do not reuse the development key.** Generate a separate one:
+**Do not reuse the development key.**
 
 ```powershell
 cd C:\Users\Administrator\Desktop\promisesync-ai\backend; .\.venv\Scripts\python.exe -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-Keep it somewhere safe. It encrypts the ERP and meeting tokens, and if it is lost
-every connection has to be re-authorised.
+Keep it safe. It encrypts the ERP and meeting tokens; lose it and every customer
+has to reconnect everything.
 
-## 2. Deploy the API to Render
+## 2. Migrate the database
 
-1. render.com → sign up with GitHub
-2. **New → Blueprint** → pick this repository. It reads `render.yaml`
+Do this **before** the first deploy, and again whenever a migration is added.
 
-> **If Render asks for a payment card, stop and check the runtime.** It demands
-> one before it will run a **Docker** service. `render.yaml` therefore uses
-> Render's native Python runtime, which needs no card — the app is plain FastAPI
-> installed with pip, so Docker bought us nothing here. `backend/Dockerfile` is
-> kept for hosts that do want one. If you are still asked, create the service by
-> hand instead: **New → Web Service**, root directory `backend`, runtime Python,
-> build `pip install -r requirements.txt`, start
-> `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
-3. Render will ask for the values marked `sync: false`. Fill in:
+```powershell
+cd C:\Users\Administrator\Desktop\promisesync-ai\backend; .\.venv\Scripts\python.exe scripts\migrate.py
+```
+
+It prints which database it is pointed at — password masked — and what it is about
+to apply, then asks. Against a different database, pass `--url "postgresql://..."`.
+
+## 3. Deploy the API
+
+1. vercel.com → sign up **with GitHub** (no card)
+2. **Add New → Project** → this repository
+3. **Root Directory → `backend`** ← the important one
+4. Vercel detects Python. Leave the build settings alone
+5. Add these environment variables:
 
 | Variable | Value |
 | --- | --- |
 | `DATABASE_URL` | the same Supabase URL as in `backend/.env` |
-| `ENCRYPTION_KEY` | the key from step 1 |
-| `FRONTEND_ORIGIN` | leave blank for now — step 4 fills it in |
-| `QUICKBOOKS_CLIENT_ID` / `_SECRET` | from developer.intuit.com |
-| `ZOOM_CLIENT_ID` / `_SECRET` | from marketplace.zoom.us |
-| `GOOGLE_CLIENT_ID` / `_SECRET` | from Google Cloud |
-| the `*_REDIRECT_URI` entries | step 5 |
+| `ENCRYPTION_KEY` | from step 1 |
+| `ENVIRONMENT` | `production` |
+| `ALLOW_OPEN_SIGNUP` | `false` |
+| `MAX_UPLOAD_MB` | `4` |
+| `FRONTEND_ORIGIN` | leave blank — step 5 fills it |
 
-4. Deploy. Note the URL, e.g. `https://promisesync-api.onrender.com`
+6. Deploy. Note the URL, e.g. `https://promisesync-api.vercel.app`
 
-The start command runs `alembic upgrade head` before launching the server, so the
-schema is migrated on every deploy. The free tier gives you no shell, and the
-alternative is a schema that silently lags the code.
-
-**Check it:** open `https://your-api.onrender.com/health/ready`. It should answer
+**Check it:** open `https://your-api.vercel.app/health/ready`. You want
 `{"status":"ready","database":"ok"}` — which also proves it reached Supabase.
 
-## 3. Deploy the frontend to Vercel
+If you get a 404 instead, Vercel did not find the entrypoint. Add a
+`backend/pyproject.toml` containing exactly:
 
-1. vercel.com → sign up with GitHub (no card)
-2. **Add New → Project** → this repository
-3. Set **Root Directory** to `frontend`
-4. Environment variable: `NEXT_PUBLIC_API_URL` = your Render URL, no trailing slash
-5. Deploy. Note the URL, e.g. `https://promisesync.vercel.app`
-
-> **Vercel's free Hobby plan is for non-commercial use only.** Fine while you are
-> building and demonstrating. Before charging anyone, move to Vercel Pro or to
-> Cloudflare Pages, whose free tier permits commercial use. The project builds the
-> same way on either.
-
-## 4. Point them at each other
-
-In Render, set `FRONTEND_ORIGIN` to your Vercel URL and redeploy.
-
-This matters twice over: it is the CORS allow-list, **and** the API and the frontend
-are now on different sites, so the session cookie is issued `SameSite=None; Secure`.
-That is automatic — `ENVIRONMENT=production` decides it — but the browser will only
-send the cookie back to an origin CORS already permits.
-
-## 5. Update every redirect URI
-
-Each provider must point at the **deployed** API, not localhost. Set these in Render
-and on each provider's own settings page — they must match exactly:
-
-```
-https://your-api.onrender.com/api/connectors/quickbooks/callback
-https://your-api.onrender.com/api/connectors/zoom/callback
-https://your-api.onrender.com/api/connectors/google_meet/callback
-https://your-api.onrender.com/api/connectors/netsuite/callback
+```toml
+[tool.vercel]
+entrypoint = "index:app"
 ```
 
-## 6. Turn on email (optional, but password reset needs it)
+## 4. Deploy the app
 
-Without this, `EMAIL_BACKEND` stays `console` and reset links are only written to the
-Render logs — usable by you, not by a customer.
+1. **Add New → Project** → the same repository again
+2. **Root Directory → `frontend`**
+3. Environment variables:
 
-The free way: a **Resend** account gives a free monthly allowance and works over HTTPS,
-which matters because many hosts block outbound SMTP. In Render add:
+| Variable | Value |
+| --- | --- |
+| `NEXT_PUBLIC_API_URL` | your API URL from step 3, **no trailing slash** |
+| `NEXT_PUBLIC_MAX_UPLOAD_MB` | `4` — must match `MAX_UPLOAD_MB` on the API |
 
-    EMAIL_BACKEND=resend
-    RESEND_API_KEY=...
-    EMAIL_FROM=PromiseSync AI <noreply@your-verified-domain>
+4. Deploy. Note the URL, e.g. `https://promisesync.vercel.app`
 
-Resend only sends from a domain you have verified with them. With no domain, keep
-`console` until you have one.
+Set those variables **before** deploying: Next.js bakes `NEXT_PUBLIC_*` values in at
+build time, so adding them afterwards means redeploying.
 
-## 7. Keep it awake
+## 5. Point them at each other
 
-A free web service sleeps after about 15 minutes idle and takes roughly a minute to
-answer the next request. That is survivable for a demo and **not** survivable while
-an app reviewer at Intuit or Zoom is clicking through.
+In the **API** project, set `FRONTEND_ORIGIN` to your app URL and redeploy.
 
-`.github/workflows/keep-awake.yml` pings `/health/ready` every ten minutes. Turn it
-on by setting one repository variable:
+This matters twice over: it is the CORS allow-list, **and** the two are different
+sites, so the session cookie goes out `SameSite=None; Secure`. That part is
+automatic — `ENVIRONMENT=production` decides it — but the browser only returns the
+cookie to an origin CORS already permits. Get this wrong and everyone silently
+appears signed out.
 
-**Settings → Secrets and variables → Actions → Variables → New** 
-Name `API_URL`, value your Render URL.
+## 6. Update every redirect URI
 
-It uses about 4,300 of the 750 monthly service hours, so it fits comfortably, and it
-keeps Supabase from pausing itself as well.
+Each provider must point at the **deployed** API. Set these in the API project's
+environment variables *and* on each provider's own settings page — they must match
+exactly:
+
+```
+https://your-api.vercel.app/api/connectors/quickbooks/callback
+https://your-api.vercel.app/api/connectors/zoom/callback
+https://your-api.vercel.app/api/connectors/google_meet/callback
+https://your-api.vercel.app/api/connectors/netsuite/callback
+```
+
+## 7. Turn on email
+
+Until you do, `EMAIL_BACKEND` stays `console` and password-reset links are only
+written to the Vercel logs — readable by you, useless to a customer.
+
+The free route is **Resend**: it works over HTTPS, which matters because serverless
+functions cannot hold SMTP connections open well. In the API project add:
+
+```
+EMAIL_BACKEND=resend
+RESEND_API_KEY=...
+EMAIL_FROM=PromiseSync AI <noreply@your-verified-domain>
+```
+
+Resend only sends from a domain you have verified with them. With no domain, leave
+it as `console`.
 
 ---
 
-## What this free setup cannot do
+## Deploying again, later
 
-Worth knowing before you promise anything to a customer:
+1. If you added a migration: run `scripts/migrate.py` **first**
+2. Push to GitHub — both projects redeploy themselves
 
-- **Webhooks are not reliable.** Transcripts would arrive by themselves if Zoom
-  could call us the moment one is ready, but a sleeping service does not answer in
-  time. Until the API is on a paid instance, syncing stays manual.
-- **The first request after a quiet spell is slow** — about a minute.
-- **5 GB of bandwidth a month** on Render's free tier.
-- **Vercel Hobby forbids commercial use.**
-
-Around $7 a month on Render removes the first three. Nothing in the code changes.
+Never let a deploy that needs a new table go out before the migration.
 
 ## Before a real customer
 
-- `ALLOW_OPEN_SIGNUP` is already `false` in `render.yaml`. Leave it that way; people
-  join with an invite code
-- QuickBooks needs **production** keys from Intuit's app review, and
+- `ALLOW_OPEN_SIGNUP=false` — people join with an invite code
+- QuickBooks needs **production** keys from Intuit's review, and
   `QUICKBOOKS_ENVIRONMENT=production`
 - The Zoom app must be published on the Marketplace
 - The Google consent screen must be verified
 - The Azure app registration must be **multitenant**
+- Vercel Pro, or another host for the API, because Hobby forbids commercial use
 
-All four are review queues measured in weeks. Submit them as soon as the deployed
-URL exists, because they run while you build everything else.
+The four review queues take weeks. Submit them the day the URL exists, because they
+run while you build everything else.
+
+## What this setup still cannot do
+
+- **Webhooks for transcripts.** Zoom can call us when a transcript is ready, but a
+  cold function and the review queues mean syncing stays manual for now.
+- **Uploads over 4 MB.** A scanned invoice larger than that has to be reduced
+  first — black and white, or a lower resolution. Lifting this means uploading
+  straight to object storage instead of through the API, which is real work.

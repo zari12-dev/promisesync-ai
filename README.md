@@ -15,8 +15,9 @@ tested until the app is deployed.
 
 ## Deploying
 
-See [DEPLOYMENT.md](DEPLOYMENT.md). It runs free on Supabase, Render and Vercel with
-no payment card, and explains what that free setup cannot do.
+See [DEPLOYMENT.md](DEPLOYMENT.md). Two Vercel projects — the API and the app — plus
+the Supabase database, free and with no payment card. It also explains what being
+serverless changes: 4 MB uploads, migrations as a deliberate step, and cold starts.
 
 ## Running it
 
