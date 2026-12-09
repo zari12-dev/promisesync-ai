@@ -25,5 +25,15 @@ class OrganisationRecord(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+    # An organisation is retired by closing it, never by deleting it: its audit
+    # trail has to survive, and the trail is what the product is for.
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The name, not a foreign key: a link back to users would make a cycle
+    # between the two tables, which breaks table ordering and join inference
+    closed_by: Mapped[str | None] = mapped_column(String(200))
+
+    @property
+    def is_closed(self) -> bool:
+        return self.closed_at is not None
 
     users: Mapped[list["UserRecord"]] = relationship(back_populates="organisation")

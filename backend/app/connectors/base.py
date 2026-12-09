@@ -41,6 +41,10 @@ CLIENT_CREDENTIALS = "client_credentials"
 # How far back the first transcript sync reaches
 FIRST_SYNC_DAYS = 30
 
+# Most providers are registered once by us and every customer connects to that
+# one app. A few cannot work that way — see Credentials below.
+NEEDS_OWN_CREDENTIALS = False
+
 
 class ConnectorError(RuntimeError):
     """Something the provider said no to, phrased for a person."""
@@ -70,3 +74,24 @@ class FetchedTranscript:
     vtt: str | None = None
     utterances: list[tuple[str, str]] | None = None  # (speaker, text)
     host_email: str = ""
+
+
+@dataclass
+class Credentials:
+    """The client id and secret used to talk to a provider.
+
+    For QuickBooks, Zoom, Meet and Teams these identify *our* app: one
+    registration, and every customer connects their own account to it.
+
+    NetSuite is different. An integration record lives inside a customer's own
+    NetSuite account and yields credentials specific to that account, so each
+    customer supplies their own pair. They are stored encrypted against that
+    customer's connection, never in the server's .env.
+    """
+
+    client_id: str
+    client_secret: str
+
+    @property
+    def usable(self) -> bool:
+        return bool(self.client_id and self.client_secret)

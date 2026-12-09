@@ -3,6 +3,7 @@
 from app.models.audit_event import AuditEventRecord
 from app.models.connection import ConnectionRecord, OAuthStateRecord
 from app.models.deal import DealRecord
+from app.models.email_token import EmailTokenRecord
 from app.models.document import DocumentRecord
 from app.models.decision import DecisionRecord
 from app.models.invoice import InvoiceLineRecord, InvoiceRecord
@@ -15,6 +16,7 @@ __all__ = [
     "AuditEventRecord",
     "ConnectionRecord",
     "DealRecord",
+    "EmailTokenRecord",
     "DocumentRecord",
     "OAuthStateRecord",
     "DecisionRecord",

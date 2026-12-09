@@ -22,6 +22,7 @@ import httpx
 
 from app.connectors.base import (  # re-exported: callers import these from here
     EXPIRY_MARGIN,
+    Credentials,
     REQUEST_TIMEOUT,
     ConnectorError,
     TokenSet,
@@ -35,6 +36,15 @@ PROVIDER = "netsuite"
 DISPLAY_NAME = "NetSuite"
 
 # Unlike QuickBooks, the customer must tell us which account to talk to
+# A NetSuite integration record lives inside the customer's own account, so the
+# client id and secret belong to them — unlike every other provider here, where
+# one registration of ours serves everybody.
+NEEDS_OWN_CREDENTIALS = True
+CREDENTIALS_HELP = (
+    "In NetSuite: Setup → Integration → Manage Integrations → New. Tick OAuth 2.0 "
+    "and Authorization code grant. The client id and secret are shown once."
+)
+
 NEEDS_ACCOUNT_ID = True
 ACCOUNT_ID_LABEL = "NetSuite account ID"
 ACCOUNT_ID_HELP = (
@@ -76,21 +86,35 @@ def suiteql_endpoint(account_id: str) -> str:
     )
 
 
+def server_credentials() -> Credentials:
+    """The fallback pair from .env, for a single-account or partner setup."""
+    return Credentials(settings.netsuite_client_id, settings.netsuite_client_secret)
+
+
 def configured() -> bool:
-    return bool(settings.netsuite_client_id and settings.netsuite_client_secret)
+    """Whether the *server* has a pair. A customer can supply their own instead."""
+    return server_credentials().usable
 
 
-def authorize_url(state: str, account_id: str = "") -> str:
-    """Where to send the person so NetSuite can ask them to approve us."""
-    if not configured():
+def _resolve(credentials: Credentials | None) -> Credentials:
+    pair = credentials or server_credentials()
+    if not pair.usable:
         raise ConnectorError(
-            "NetSuite is not set up. Add NETSUITE_CLIENT_ID and NETSUITE_CLIENT_SECRET "
-            "to backend/.env."
+            "NetSuite needs the client id and secret from an integration record "
+            "created inside your own NetSuite account."
         )
+    return pair
+
+
+def authorize_url(
+    state: str, account_id: str = "", credentials: Credentials | None = None
+) -> str:
+    """Where to send the person so NetSuite can ask them to approve us."""
+    pair = _resolve(credentials)
     query = urlencode(
         {
             "response_type": "code",
-            "client_id": settings.netsuite_client_id,
+            "client_id": pair.client_id,
             "redirect_uri": settings.netsuite_redirect_uri,
             "scope": SCOPE,
             "state": state,
@@ -100,15 +124,19 @@ def authorize_url(state: str, account_id: str = "") -> str:
 
 
 def _token_request(
-    account_id: str, data: dict[str, str], client: httpx.Client | None = None
+    account_id: str,
+    data: dict[str, str],
+    client: httpx.Client | None = None,
+    credentials: Credentials | None = None,
 ) -> TokenSet:
+    pair = _resolve(credentials)
     owned = client is None
     client = client or httpx.Client(timeout=REQUEST_TIMEOUT)
     try:
         response = client.post(
             token_endpoint(account_id),
             data=data,
-            auth=(settings.netsuite_client_id, settings.netsuite_client_secret),
+            auth=(pair.client_id, pair.client_secret),
             headers={"Accept": "application/json"},
         )
     finally:
@@ -135,7 +163,10 @@ def _token_request(
 
 
 def exchange_code(
-    code: str, client: httpx.Client | None = None, account_id: str = ""
+    code: str,
+    client: httpx.Client | None = None,
+    account_id: str = "",
+    credentials: Credentials | None = None,
 ) -> TokenSet:
     """Turn the one-time code from the redirect into tokens."""
     return _token_request(
@@ -146,11 +177,15 @@ def exchange_code(
             "redirect_uri": settings.netsuite_redirect_uri,
         },
         client,
+        credentials,
     )
 
 
 def refresh_tokens(
-    refresh_token: str, client: httpx.Client | None = None, account_id: str = ""
+    refresh_token: str,
+    client: httpx.Client | None = None,
+    account_id: str = "",
+    credentials: Credentials | None = None,
 ) -> TokenSet:
     """Swap a refresh token for a new pair.
 
@@ -158,7 +193,10 @@ def refresh_tokens(
     expire, and a connection that sits unused past that has to be re-authorised.
     """
     return _token_request(
-        account_id, {"grant_type": "refresh_token", "refresh_token": refresh_token}, client
+        account_id,
+        {"grant_type": "refresh_token", "refresh_token": refresh_token},
+        client,
+        credentials,
     )
 
 

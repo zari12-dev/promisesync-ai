@@ -7,7 +7,34 @@ class Settings(BaseSettings):
     app_name: str = "PromiseSync AI"
     environment: str = "development"
     frontend_origin: str = "http://localhost:3000"
-    max_upload_mb: int = 10
+    # 4, not 10, because the app is deployed on a serverless host that refuses
+    # any request body over 4.5 MB before our code ever runs — the caller would
+    # get a bare "413 payload too large" with nobody left to explain it. Raise
+    # it when self-hosting, where no such ceiling exists.
+    max_upload_mb: int = 4
+
+    # Whether anyone reaching the API may start a new organisation. True is right
+    # for local development; set ALLOW_OPEN_SIGNUP=false anywhere reachable, and
+    # people join by invite code instead.
+    allow_open_signup: bool = True
+
+    # How the session cookie is scoped. Left empty it is worked out from the
+    # environment, which is almost always what you want — see session_samesite.
+    cookie_samesite: str = ""
+
+    # Email. "console" writes messages to the log and sends nothing, which is
+    # the right default: password reset works on a laptop with no signup, and
+    # the link to click appears in the output. "smtp" or "resend" to send.
+    email_backend: str = "console"
+    email_from: str = "PromiseSync AI <noreply@promisesync.local>"
+
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_use_ssl: bool = False
+
+    resend_api_key: str = ""
     database_url: str = ""
 
     # Encrypts the ERP tokens stored in the connections table.
@@ -54,6 +81,30 @@ class Settings(BaseSettings):
         if url.startswith("postgres://"):
             return "postgresql+psycopg://" + url[len("postgres://") :]
         return url
+
+    @property
+    def is_development(self) -> bool:
+        return self.environment.strip().lower() == "development"
+
+    @property
+    def session_samesite(self) -> str:
+        """SameSite for the session cookie.
+
+        Locally the app and the API are both on localhost, so they are the same
+        site and "lax" is right. Deployed they are not: the frontend sits on one
+        host and the API on another, and a Lax cookie is simply not sent on a
+        cross-site request — everyone would appear signed out with no error
+        anywhere. "none" is required there, and the browser only accepts it on a
+        secure cookie, which is why the two are decided together.
+        """
+        if self.cookie_samesite.strip():
+            return self.cookie_samesite.strip().lower()
+        return "lax" if self.is_development else "none"
+
+    @property
+    def session_cookie_secure(self) -> bool:
+        """HTTPS-only outside development, and always when SameSite is none."""
+        return not self.is_development or self.session_samesite == "none"
 
     @property
     def allowed_origins(self) -> list[str]:

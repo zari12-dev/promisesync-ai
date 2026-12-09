@@ -30,6 +30,9 @@ def as_connection_out(provider: str, record=None) -> ConnectionOut:
         status=record.status if record else "disconnected",
         company_id=record.external_id if record else None,
         capability=connectors.capability(provider),
+        needs_own_credentials=connectors.needs_own_credentials(provider),
+        credentials_help=getattr(module, "CREDENTIALS_HELP", ""),
+        has_credentials=bool(record.client_id) if record else False,
         auth_style=connectors.auth_style(provider),
         needs_account_id=getattr(module, "NEEDS_ACCOUNT_ID", False),
         account_id_label=getattr(module, "ACCOUNT_ID_LABEL", ""),
@@ -88,7 +91,9 @@ def authorize(
             user.org_id,
             user.id,
             provider,
-            account_id=(body.account_id if body else "") or "",
+            account_id=account_id,
+            client_id=(body.client_id if body else "") or "",
+            client_secret=(body.client_secret if body else "") or "",
         )
     except ConnectorError as error:
         raise api_error(400, "CONNECTOR_UNAVAILABLE", str(error)) from error

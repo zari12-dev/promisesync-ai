@@ -5,6 +5,7 @@ MockTransport returning the shapes Intuit documents, so the OAuth handshake,
 token refresh, mapping and sync are all exercised end to end.
 """
 
+import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -393,8 +394,15 @@ def test_the_connections_list_shows_what_this_build_supports(client):
 
     for entry in body.values():
         assert entry["status"] == "disconnected"
-        # No credentials in .env during tests, and the UI is told so plainly
-        assert entry["configured"] is False
+
+    # No credentials in .env during tests, and the UI is told so plainly...
+    for provider in ("quickbooks", "zoom", "google_meet", "teams"):
+        assert body[provider]["configured"] is False
+
+    # ...except NetSuite, where the customer brings their own integration, so
+    # the server never has anything to configure
+    assert body["netsuite"]["configured"] is True
+    assert body["netsuite"]["needs_own_credentials"] is True
 
     # QuickBooks has one authorisation URL; NetSuite's and Teams' need an account
     assert body["quickbooks"]["needs_account_id"] is False
@@ -634,3 +642,121 @@ def test_netsuite_authorize_over_http_needs_an_account_id(client):
 
     assert response.status_code == 400
     assert response.json()["code"] == "CONNECTOR_UNAVAILABLE"
+
+
+# ---------- a customer's own NetSuite integration ----------
+
+CUSTOMER = {"client_id": "their-integration-id", "client_secret": "their-integration-secret"}
+
+
+def test_netsuite_asks_the_customer_for_their_own_credentials(client):
+    """Unlike the others, a NetSuite integration lives in the customer's account."""
+    entry = next(c for c in client.get("/api/connectors").json() if c["provider"] == "netsuite")
+
+    assert entry["needs_own_credentials"] is True
+    assert entry["has_credentials"] is False
+    assert "Manage Integrations" in entry["credentials_help"]
+    # Never a server-side blocker: the customer brings the pair
+    assert entry["configured"] is True
+
+    others = {
+        c["provider"]: c
+        for c in client.get("/api/connectors").json()
+        if c["provider"] != "netsuite"
+    }
+    assert all(c["needs_own_credentials"] is False for c in others.values())
+
+
+def test_the_secret_is_never_returned_by_the_api(client, session, configured):
+    client.post(
+        "/api/connectors/netsuite/authorize",
+        json={"account_id": "1234567_SB1", **CUSTOMER},
+    )
+
+    entry = next(c for c in client.get("/api/connectors").json() if c["provider"] == "netsuite")
+
+    assert entry["has_credentials"] is True
+    assert "client_secret" not in entry
+    assert CUSTOMER["client_secret"] not in json.dumps(entry)
+
+
+def test_the_customers_pair_is_stored_encrypted(session, org_user, configured):
+    org, user = org_user
+
+    connectors.start_authorisation(
+        session, org.id, user.id, "netsuite", "1234567_SB1", **CUSTOMER
+    )
+    session.commit()
+
+    record = session.scalar(
+        select(ConnectionRecord).where(ConnectionRecord.provider == "netsuite")
+    )
+    assert record.client_secret != CUSTOMER["client_secret"]
+    pair = connectors.credentials_of(record)
+    assert pair.client_id == CUSTOMER["client_id"]
+    assert pair.client_secret == CUSTOMER["client_secret"]
+
+
+def test_the_authorize_url_uses_the_customers_client_id(session, org_user, configured):
+    org, user = org_user
+
+    url = connectors.start_authorisation(
+        session, org.id, user.id, "netsuite", "1234567_SB1", **CUSTOMER
+    )
+
+    assert f"client_id={CUSTOMER['client_id']}" in url
+    assert url.startswith("https://1234567-sb1.app.netsuite.com/")
+
+
+def test_two_customers_use_their_own_integrations(session, new_session, configured):
+    """The whole point: one company's NetSuite keys never serve another's."""
+    from app.services.auth import create_organisation, create_user
+
+    first = create_organisation(session, "First Co")
+    second = create_organisation(session, "Second Co")
+    u1 = create_user(session, first.id, "a@first.example", "A", "a-good-password")
+    u2 = create_user(session, second.id, "b@second.example", "B", "a-good-password")
+    session.commit()
+
+    url1 = connectors.start_authorisation(
+        session, first.id, u1.id, "netsuite", "111_SB1", "first-id", "first-secret"
+    )
+    url2 = connectors.start_authorisation(
+        session, second.id, u2.id, "netsuite", "222_SB1", "second-id", "second-secret"
+    )
+    session.commit()
+
+    assert "client_id=first-id" in url1 and "111-sb1" in url1
+    assert "client_id=second-id" in url2 and "222-sb1" in url2
+
+    pairs = {
+        c.org_id: connectors.credentials_of(c).client_secret
+        for c in session.scalars(
+            select(ConnectionRecord).where(ConnectionRecord.provider == "netsuite")
+        )
+    }
+    assert pairs == {first.id: "first-secret", second.id: "second-secret"}
+
+
+def test_netsuite_without_any_credentials_says_what_is_needed(session, org_user):
+    org, user = org_user
+
+    with pytest.raises(ConnectorError, match="integration record created inside your own"):
+        connectors.start_authorisation(session, org.id, user.id, "netsuite", "1234567")
+
+
+def test_disconnecting_forgets_the_customers_credentials(session, org_user, configured):
+    org, user = org_user
+    connectors.start_authorisation(
+        session, org.id, user.id, "netsuite", "1234567_SB1", **CUSTOMER
+    )
+    session.commit()
+
+    record = session.scalar(
+        select(ConnectionRecord).where(ConnectionRecord.provider == "netsuite")
+    )
+    connectors.disconnect(session, record)
+    session.commit()
+
+    assert record.client_id is None
+    assert record.client_secret is None

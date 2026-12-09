@@ -221,3 +221,46 @@ def test_audit_rows_can_still_be_added(loaded_client, session):
     )
 
     assert session.execute(text("select count(*) from audit_events")).scalar() > before
+
+
+# ---------- the audit trail cannot be emptied ----------
+
+def test_the_guard_refuses_truncate_on_postgres():
+    """A row-level trigger never sees TRUNCATE.
+
+    It empties the table without deleting a row as far as the trigger is
+    concerned, and `TRUNCATE other_table CASCADE` reaches every table with a
+    foreign key to it — so the trail could be emptied by someone who never
+    named it. Only a statement-level trigger catches that.
+    """
+    from app.core.audit_guard import TABLE, create_statements
+
+    statements = " ".join(create_statements("postgresql")).upper()
+
+    assert "BEFORE TRUNCATE" in statements, "TRUNCATE is not refused"
+    assert "FOR EACH STATEMENT" in statements, (
+        "a TRUNCATE guard must be statement-level; a row-level trigger never fires"
+    )
+    assert f"{TABLE}_NO_TRUNCATE".upper() in statements
+
+
+def test_the_guard_is_undone_cleanly():
+    """Every trigger created must also be dropped, or a rollback leaves rubble."""
+    from app.core.audit_guard import create_statements, drop_statements
+
+    created = " ".join(create_statements("postgresql")).upper()
+    dropped = " ".join(drop_statements("postgresql")).upper()
+
+    for suffix in ("NO_UPDATE", "NO_DELETE", "NO_TRUNCATE"):
+        if suffix in created:
+            assert suffix in dropped, f"{suffix} is created but never dropped"
+
+
+def test_sqlite_needs_no_truncate_guard():
+    """SQLite has no TRUNCATE, and inventing one would fail to compile."""
+    from app.core.audit_guard import create_statements
+
+    statements = " ".join(create_statements("sqlite")).upper()
+
+    assert "TRUNCATE" not in statements
+    assert "BEFORE DELETE" in statements  # DELETE FROM is SQLite's equivalent

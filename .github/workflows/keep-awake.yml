@@ -1,0 +1,43 @@
+# Keeps the free deployment from going to sleep.
+#
+# A free web service spins down after about 15 minutes idle and then takes
+# around a minute to answer the next request. That is survivable for a demo,
+# but not while an app reviewer at Intuit or Zoom is clicking through — a
+# minute of nothing is indistinguishable from a broken product.
+#
+# This hits /health/ready, which also runs a query, so the free database does
+# not pause itself either. One ping every ten minutes is roughly 4,300 seconds
+# of service time a month out of the 750-hour allowance, and a few seconds of
+# Actions time a day.
+#
+# Set the repository variable API_URL to your deployed API, e.g.
+#   https://promisesync-api.onrender.com
+# Settings -> Secrets and variables -> Actions -> Variables.
+#
+# GitHub disables scheduled workflows on a repository with no activity for 60
+# days; re-enable it from the Actions tab if that happens.
+
+name: Keep awake
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake the API and its database
+        run: |
+          if [ -z "${{ vars.API_URL }}" ]; then
+            echo "API_URL is not set yet — nothing to ping. Set it once deployed."
+            exit 0
+          fi
+          # --max-time is generous: a cold start can take about a minute
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 120 \
+            "${{ vars.API_URL }}/health/ready" || echo "000")
+          echo "GET ${{ vars.API_URL }}/health/ready -> $code"
+          if [ "$code" != "200" ]; then
+            echo "::warning::The API did not answer with 200 (got $code)"
+          fi

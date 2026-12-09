@@ -7,6 +7,18 @@ Checks each supplier invoice against the purchase order, the deals agreed in ema
 - `backend/` - Python + FastAPI
 - `frontend/` - Next.js + TypeScript + Tailwind
 
+## Testing it by hand
+
+See [TESTING.md](TESTING.md) — every feature, where to find it, what to do and what you
+should see, in an order that builds on itself. It also says plainly what cannot be
+tested until the app is deployed.
+
+## Deploying
+
+See [DEPLOYMENT.md](DEPLOYMENT.md). Two Vercel projects — the API and the app — plus
+the Supabase database, free and with no payment card. It also explains what being
+serverless changes: 4 MB uploads, migrations as a deliberate step, and cold starts.
+
 ## Running it
 
 Two processes. Start the backend first.
@@ -173,13 +185,20 @@ NetSuite URL contains the customer's own **Account ID**, so the app asks for it 
 Connections page before the handshake starts. NetSuite writes it as `1234567` or
 `1234567_SB1`; the host name needs `1234567-sb1`, which the connector converts.
 
-In a NetSuite account, create the integration and put its two values in `backend/.env`:
+**NetSuite credentials belong to the customer, not to this server.** Every other
+provider here is one app of ours that many customers connect to. A NetSuite integration
+record lives inside a customer's own account and yields a client id and secret specific
+to it, so each organisation enters their own on the Connections page. They are stored
+encrypted against that organisation, alongside the tokens, and the secret is never
+returned by the API — not even to the organisation that supplied it.
 
-| Setting | Where it comes from |
-| --- | --- |
-| `NETSUITE_CLIENT_ID` | Setup → Integration → Manage Integrations → New → Client ID, shown **once** |
-| `NETSUITE_CLIENT_SECRET` | the same screen, also shown **once** |
-| `NETSUITE_REDIRECT_URI` | you enter it on that integration record; it must match exactly |
+They come from: Setup → Integration → Manage Integrations → New → Client ID and Client
+Secret, both shown **once**. The redirect URI goes on that same integration record and
+must match `NETSUITE_REDIRECT_URI` exactly.
+
+`NETSUITE_CLIENT_ID` and `NETSUITE_CLIENT_SECRET` in `.env` remain as an optional
+fallback, for running against a single NetSuite account or through a partner
+integration that works across accounts.
 
 On the integration record tick **OAuth 2.0**, **Authorization code grant** and the
 **REST Web Services** scope. Under Setup → Company → Enable Features → SuiteCloud,
@@ -236,5 +255,69 @@ counted, so the invoice goes to a person rather than being settled on a guess.
 design is webhooks, which need a public HTTPS URL. Until this is deployed, Sync now
 fetches everything since the last sync.
 
-**Signup is currently open** — anyone who can reach the API can register. That is
-fine on localhost, but it must be closed before this is deployed anywhere.
+**Starting a new organisation** is controlled by `ALLOW_OPEN_SIGNUP`. It defaults to
+true, which is right for local development. **Set it to false anywhere reachable** —
+people then join an existing organisation with an invite code, which keeps working
+either way.
+
+## Logs, and finding one request again
+
+`EMAIL_BACKEND`'s neighbour here is `ENVIRONMENT`, which also decides the log format:
+a sentence per line locally, one JSON object per line in production so a hosted log
+viewer can index it.
+
+Every response carries `X-Request-ID`, and every log line from that request carries the
+same id. Someone reports "it failed around three o'clock"; you ask for the reference
+they were shown and find the exact request instead of guessing. An id arriving from a
+proxy is kept, so one request can be followed across services.
+
+An unhandled error returns that reference and nothing else — never a stack trace, never
+the exception text. The traceback goes to the log. There is a test that fails if a
+secret detail ever reaches the response body.
+
+## Lists that do not grow without limit
+
+The queue and the audit trail take `limit` and `offset`, capped so one request cannot
+ask for a million rows, and answer with the totals in headers:
+
+    X-Total-Count   how many rows match, ignoring the window
+    X-Limit         how many were returned
+    X-Offset        where this window started
+    X-Has-More      "true" when another page exists
+
+Headers rather than an envelope, so the responses stay plain arrays. The queue's window
+is applied **after** the worst-first sort, not before — sorting a page instead of the
+list is the usual way paging quietly reorders things. The filter tabs count by status
+over the whole organisation via `/api/stats`, because counting the loaded window would
+understate every tab as soon as there is a second page.
+
+## Forgotten passwords and confirming an address
+
+`EMAIL_BACKEND` decides how mail leaves. It defaults to **console**, which writes the
+message to the log and sends nothing — so password reset works on a laptop with no
+provider signed up for, and the link to click is right there in the output. Set it to
+`smtp` (any mail server, including a free Gmail app password) or `resend` (an HTTP API,
+for hosts that block SMTP ports) to really send.
+
+A reset link is a way into an account, so: only its SHA-256 is stored, it expires in an
+hour, it works once, asking for a new one cancels the old, and **using it signs every
+session out** — the usual reason to reset is that someone else may have the old
+password. `/password/forgot` answers identically whether or not the address has an
+account, since saying otherwise would turn it into a way to discover who is registered,
+and it is rate-limited because it sends mail.
+
+Confirming an address is the same mechanism with a separate purpose, so neither kind of
+link can do the other's job.
+
+## Retiring an organisation
+
+An organisation is **closed, never deleted**. Deleting is not available and never will
+be: the audit trail is append-only, and a trail that could be erased would not be worth
+keeping.
+
+Closing is done at `/account`, confirmed with your password so nobody at an unlocked
+screen can shut a company's workspace down. It signs everyone out at once, stops the
+invite code working, and refuses any later sign-in — while every invoice, decision,
+document and audit line stays exactly where it was. The closure is itself recorded in
+the trail it cannot erase. A closed organisation can be reopened, which issues a fresh
+invite code.

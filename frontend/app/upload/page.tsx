@@ -9,6 +9,13 @@ import type { FileOutcome, FileReport, UploadResponse } from "@/lib/types";
 
 const ACCEPT = ".csv,.pdf,.vtt,.eml";
 
+// Must match MAX_UPLOAD_MB on the API. It is checked here as well as there so
+// the person gets a sentence rather than the host's bare "413 payload too
+// large" — on a serverless host the request is rejected before our code runs,
+// so by then there is nobody left to explain it.
+const MAX_MB = Number(process.env.NEXT_PUBLIC_MAX_UPLOAD_MB ?? 4);
+const MAX_BYTES = MAX_MB * 1024 * 1024;
+
 const KINDS: { ext: string; title: string; detail: string }[] = [
   {
     ext: ".csv",
@@ -41,6 +48,10 @@ const OUTCOME: Record<FileOutcome, { label: string; tone: Tone }> = {
   flagged: { label: "Flagged for a person", tone: "amber" },
   too_large: { label: "Too large", tone: "red" },
 };
+
+function mb(bytes: number): string {
+  return (bytes / 1024 / 1024).toFixed(1);
+}
 
 function ReportCard({ report }: { report: FileReport }) {
   const outcome = OUTCOME[report.outcome] ?? { label: report.outcome, tone: "mute" as Tone };
@@ -100,6 +111,19 @@ export default function UploadPage() {
 
   const send = useCallback(async (files: File[]) => {
     if (files.length === 0) return;
+
+    const tooBig = files.filter((file) => file.size > MAX_BYTES);
+    if (tooBig.length > 0) {
+      const names = tooBig.map((file) => `${file.name} (${mb(file.size)} MB)`).join(", ");
+      setError(
+        `${names} ${tooBig.length === 1 ? "is" : "are"} over the ${MAX_MB} MB limit. ` +
+          "Nothing was uploaded. A scanned invoice can usually be made smaller by " +
+          "saving it in black and white, or at a lower resolution.",
+      );
+      setResult(null);
+      return;
+    }
+
     setBusy(true);
     setError(null);
     setQueued(files);
@@ -152,6 +176,8 @@ export default function UploadPage() {
             <p className="m-0 font-serif text-[22px]">Drop your files here</p>
             <p className="m-0 mt-2 text-mute text-[14px]">
               .csv purchase orders · .vtt calls · .eml emails · .pdf invoices
+              <br />
+              Up to {MAX_MB} MB per file
             </p>
 
             <input

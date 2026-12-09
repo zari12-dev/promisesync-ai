@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 import { ErrorNote, SectionTitle } from "@/components/Bits";
@@ -9,7 +10,12 @@ import { moment } from "@/lib/format";
 const MIN_PASSWORD = 8; // app/core/security.py: MIN_PASSWORD_LENGTH
 
 export default function AccountPage() {
-  const { user } = useAuth();
+  const { user, setUser } = useAuth();
+  const router = useRouter();
+  const [closePassword, setClosePassword] = useState("");
+  const [closing, setClosing] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  const [closeError, setCloseError] = useState<string | null>(null);
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [busy, setBusy] = useState(false);
@@ -114,6 +120,82 @@ export default function AccountPage() {
             {busy ? "Changing…" : "Change password"}
           </button>
         </form>
+      </div>
+
+      <div className="mt-10">
+        <SectionTitle>Close this organisation</SectionTitle>
+        <div className="card bg-redbg">
+          <p className="m-0 text-[14px]">
+            Closing retires <strong>{user.organisation_name}</strong>. Everyone is signed
+            out, the invite code stops working, and nobody can sign in again.
+          </p>
+          <p className="m-0 mt-2 text-[14px] text-mute">
+            <strong>Nothing is deleted.</strong> Every invoice, decision and audit line
+            stays exactly where it is — an audit trail that could be erased would not be
+            worth keeping. It can be reopened.
+          </p>
+
+          {!confirmClose ? (
+            <button
+              type="button"
+              className="btn mt-4"
+              onClick={() => setConfirmClose(true)}
+            >
+              Close organisation…
+            </button>
+          ) : (
+            <div className="mt-4">
+              <label className="label" htmlFor="close-password">
+                Confirm with your password
+              </label>
+              <input
+                id="close-password"
+                type="password"
+                className="field"
+                value={closePassword}
+                onChange={(event) => setClosePassword(event.target.value)}
+                autoComplete="current-password"
+              />
+              {closeError ? <ErrorNote message={closeError} /> : null}
+              <div className="flex flex-wrap gap-2.5 mt-4">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={closing || !closePassword}
+                  onClick={async () => {
+                    setClosing(true);
+                    setCloseError(null);
+                    try {
+                      await api.closeOrganisation(closePassword);
+                      setUser(null);
+                      router.replace("/login");
+                    } catch (caught) {
+                      setCloseError(
+                        caught instanceof ApiError
+                          ? caught.message
+                          : "The organisation was not closed.",
+                      );
+                      setClosing(false);
+                    }
+                  }}
+                >
+                  {closing ? "Closing…" : "Yes, close it"}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    setConfirmClose(false);
+                    setClosePassword("");
+                    setCloseError(null);
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

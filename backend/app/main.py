@@ -14,9 +14,16 @@ from app.api.routes import (
     stats,
     uploads,
 )
+from app.api.middleware import RequestLogging
 from app.core.config import settings
+from app.core.logging import configure as configure_logging
+
+configure_logging()
 
 app = FastAPI(title=settings.app_name, version="0.1.0")
+
+# Outermost, so it sees every request including ones CORS rejects
+app.add_middleware(RequestLogging)
 
 app.add_middleware(
     CORSMiddleware,
@@ -24,6 +31,8 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # A browser can only read these if they are named
+    expose_headers=["X-Request-ID", "X-Total-Count", "X-Limit", "X-Offset", "X-Has-More"],
 )
 
 # Default error codes for statuses raised without one

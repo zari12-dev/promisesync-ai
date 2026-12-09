@@ -283,6 +283,14 @@ def test_stats_count_the_queue_and_the_money_at_risk(loaded_client):
 
     assert body == {
         "total_invoices": 3,
+        # Counted over the whole organisation, not the window the queue loaded,
+        # so the filter tabs stay truthful once there is more than one page
+        "by_status": {
+            "overbilled": 1,
+            "pending_review": 1,
+            "verified": 1,
+            "resolved": 0,
+        },
         "overbilled": 1,
         "pending_review": 1,
         "verified": 1,

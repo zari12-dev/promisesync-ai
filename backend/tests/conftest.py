@@ -66,17 +66,14 @@ def upload_payload(names: list[str]) -> list[tuple[str, tuple[str, bytes, str]]]
 def no_ambient_connector_credentials(monkeypatch):
     """Keep the suite away from whatever is in the developer's own .env.
 
-    Connector tests must behave the same on a machine with real QuickBooks or
-    NetSuite credentials configured as on one without, so they are cleared here
-    and a test that wants them sets them explicitly.
+    A connector test must behave the same on a machine with real credentials
+    configured as on one without. Every provider's client id and secret are
+    cleared here, found by name rather than listed, so adding a sixth provider
+    cannot quietly leave a gap — which is exactly what happened when Zoom and
+    Google were added to a list that only cleared QuickBooks and NetSuite.
     """
-    for name in (
-        "quickbooks_client_id",
-        "quickbooks_client_secret",
-        "netsuite_client_id",
-        "netsuite_client_secret",
-    ):
-        if hasattr(settings, name):
+    for name in dir(settings):
+        if name.endswith(("_client_id", "_client_secret")):
             monkeypatch.setattr(settings, name, "")
 
 
@@ -95,6 +92,7 @@ def engine():
     with engine.begin() as connection:
         for statement in audit_guard.create_statements("sqlite"):
             connection.exec_driver_sql(statement)
+
     try:
         yield engine
     finally:

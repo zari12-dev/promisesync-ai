@@ -57,6 +57,8 @@ class UserOut(BaseModel):
     organisation_name: str
     # Shown in the app so a colleague can be invited into this organisation
     organisation_invite_code: str
+    organisation_closed: bool = False
+    email_verified: bool = False
 
 
 class PasswordChangeRequest(BaseModel):
@@ -66,3 +68,34 @@ class PasswordChangeRequest(BaseModel):
 
     current_password: str = Field(min_length=1)
     new_password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=200)
+
+
+class PasswordConfirm(BaseModel):
+    """Re-entering your password to confirm something that cannot be undone."""
+
+    password: str = Field(min_length=1)
+
+
+class ForgotPasswordRequest(BaseModel):
+    """Asking for a reset link."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    """Choosing a new password from the emailed link."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    token: str = Field(min_length=1)
+    new_password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=200)
+
+
+class TokenRequest(BaseModel):
+    """A one-time token from an emailed link."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    token: str = Field(min_length=1)

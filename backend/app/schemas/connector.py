@@ -19,6 +19,13 @@ class ConnectionOut(BaseModel):
     capability: str = "purchase_orders"
     # redirect | client_credentials
     auth_style: str = "redirect"
+    # True when the customer registers the integration in their own system and
+    # supplies the client id and secret themselves
+    needs_own_credentials: bool = False
+    credentials_help: str = ""
+    # Whether a pair has already been stored for them. The secret itself is
+    # never returned by this API.
+    has_credentials: bool = False
     # Providers whose URLs contain the customer's own account ask for it first
     needs_account_id: bool = False
     account_id_label: str = ""
@@ -33,6 +40,9 @@ class AuthorizeRequest(BaseModel):
     """Anything the provider needs before the handshake can start."""
 
     account_id: str = ""
+    # Only for providers where the integration lives in the customer's own system
+    client_id: str = ""
+    client_secret: str = ""
 
 
 class AuthorizeResponse(BaseModel):

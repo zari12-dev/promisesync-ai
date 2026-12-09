@@ -20,7 +20,7 @@ import type { InvoiceSummary } from "@/lib/types";
 
 export default function DashboardPage() {
   const stats = useAsync(() => api.stats(), []);
-  const invoices = useAsync(() => api.invoices(), []);
+  const invoices = useAsync(() => api.invoices({ limit: 20 }), []);
   const audit = useAsync(() => api.audit({ limit: 8 }), []);
 
   const error = stats.error ?? invoices.error ?? audit.error;
@@ -52,7 +52,7 @@ export default function DashboardPage() {
 
   const s = stats.data!;
   const empty = s.total_invoices === 0;
-  const needsAttention: InvoiceSummary[] = (invoices.data ?? []).filter(
+  const needsAttention: InvoiceSummary[] = (invoices.data?.items ?? []).filter(
     (invoice) => invoice.status === "overbilled" || invoice.status === "pending_review",
   );
 
@@ -195,7 +195,7 @@ export default function DashboardPage() {
               <p className="text-[14px] text-mute mt-0 mb-3">
                 Below 90% confidence an invoice goes to a person whatever the figures say.
               </p>
-              {(invoices.data ?? []).slice(0, 5).map((invoice) => (
+              {(invoices.data?.items ?? []).slice(0, 5).map((invoice) => (
                 <div
                   key={invoice.invoice_number}
                   className="flex items-center justify-between gap-3 py-2 border-b border-rule text-[14px]"

@@ -1,11 +1,12 @@
 """The review queue: list invoices, open one, record a decision."""
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from fastapi.responses import HTMLResponse
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import current_user
+from app.api import paging
 from app.api.errors import ERROR_RESPONSES, api_error
 from app.core.database import get_session
 from app.models.audit_event import AuditEventRecord
@@ -56,6 +57,9 @@ def _load(session: Session, org_id: int, invoice_number: str) -> InvoiceRecord:
 def list_invoices(
     status: InvoiceStatus | None = Query(default=None, description="Filter by status"),
     q: str | None = Query(default=None, description="Search invoice, vendor or PO"),
+    limit: int = paging.limit_param(),
+    offset: int = paging.offset_param(),
+    response: Response = None,  # noqa: B008 — FastAPI fills this in
     session: Session = Depends(get_session),
     user: UserRecord = Depends(current_user),
 ) -> list[InvoiceSummary]:
@@ -80,8 +84,16 @@ def list_invoices(
         )
 
     records = list(session.scalars(statement))
+    # Sorted in Python because "worst status first" is the product's order, not
+    # one the database knows; the window is applied after
     records.sort(key=lambda r: (STATUS_ORDER.get(r.status, 9), r.due_date, r.invoice_number))
-    return [mapping.invoice_summary(r, r.decision is not None) for r in records]
+
+    total = len(records)
+    page = records[offset : offset + limit]
+    if response is not None:
+        paging.describe(response, total, limit, offset, len(page))
+
+    return [mapping.invoice_summary(r, r.decision is not None) for r in page]
 
 
 @router.get("/{invoice_number}", response_model=InvoiceDetail)

@@ -1,0 +1,95 @@
+# Render blueprint for the API. The frontend goes to Vercel separately.
+#
+# This uses Render's native Python runtime rather than Docker, deliberately:
+# Render asks for a payment card before it will run a Docker service, and the
+# app is plain FastAPI installed with pip, so Docker bought us nothing here.
+# backend/Dockerfile is kept for hosts that do want one, and for local parity.
+#
+# Every secret is marked sync:false, so Render asks for it in the dashboard and
+# it is never written into the repository.
+services:
+  - type: web
+    name: promisesync-api
+    runtime: python
+    rootDir: backend
+    plan: free
+    healthCheckPath: /health/ready
+
+    buildCommand: pip install --no-cache-dir -r requirements.txt
+
+    # Migrations run on start: the free tier gives no shell, and the
+    # alternative is a schema that silently lags the code.
+    startCommand: >-
+      alembic upgrade head &&
+      uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+
+    envVars:
+      # Match the version the project is developed and tested against
+      - key: PYTHON_VERSION
+        value: "3.13.3"
+
+      - key: APP_NAME
+        value: PromiseSync AI
+      - key: ENVIRONMENT
+        value: production
+      - key: MAX_UPLOAD_MB
+        value: "10"  # Render streams the body, so no 4.5 MB ceiling here
+      # Nobody may start a new organisation on a reachable deployment;
+      # colleagues join with an invite code instead
+      - key: ALLOW_OPEN_SIGNUP
+        value: "false"
+
+      # Set these in the Render dashboard, not here
+      - key: DATABASE_URL
+        sync: false
+      - key: ENCRYPTION_KEY
+        sync: false
+      # Your deployed frontend, e.g. https://promisesync.vercel.app
+      - key: FRONTEND_ORIGIN
+        sync: false
+
+      # Email. "console" only writes messages to the Render log, which is fine
+      # for your own testing and NOT fine for a customer: a password reset link
+      # they can never read is the same as no password reset. Switch this to
+      # "resend" (or "smtp") and fill in the key below before anyone else signs
+      # in. EMAIL_FROM must use a domain verified with the provider.
+      - key: EMAIL_BACKEND
+        value: console
+      - key: EMAIL_FROM
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+
+      - key: QUICKBOOKS_CLIENT_ID
+        sync: false
+      - key: QUICKBOOKS_CLIENT_SECRET
+        sync: false
+      - key: QUICKBOOKS_REDIRECT_URI
+        sync: false
+      - key: QUICKBOOKS_ENVIRONMENT
+        value: sandbox
+
+      - key: ZOOM_CLIENT_ID
+        sync: false
+      - key: ZOOM_CLIENT_SECRET
+        sync: false
+      - key: ZOOM_REDIRECT_URI
+        sync: false
+
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        sync: false
+
+      - key: TEAMS_CLIENT_ID
+        sync: false
+      - key: TEAMS_CLIENT_SECRET
+        sync: false
+
+      # NetSuite client id and secret are deliberately absent: that integration
+      # lives inside each customer's own NetSuite account, so they supply their
+      # own keys and we store them encrypted per organisation.
+      - key: NETSUITE_REDIRECT_URI
+        sync: false

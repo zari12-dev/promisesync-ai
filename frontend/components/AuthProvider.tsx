@@ -6,7 +6,7 @@ import { api, ApiError } from "@/lib/api";
 import type { User } from "@/lib/types";
 
 /** Pages you can reach without being signed in. */
-const PUBLIC_PATHS = ["/login", "/signup"];
+const PUBLIC_PATHS = ["/login", "/signup", "/forgot-password", "/reset-password", "/verify-email"];
 
 interface AuthValue {
   user: User | null;
