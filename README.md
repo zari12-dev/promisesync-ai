@@ -253,6 +253,37 @@ true, which is right for local development. **Set it to false anywhere reachable
 people then join an existing organisation with an invite code, which keeps working
 either way.
 
+## Logs, and finding one request again
+
+`EMAIL_BACKEND`'s neighbour here is `ENVIRONMENT`, which also decides the log format:
+a sentence per line locally, one JSON object per line in production so a hosted log
+viewer can index it.
+
+Every response carries `X-Request-ID`, and every log line from that request carries the
+same id. Someone reports "it failed around three o'clock"; you ask for the reference
+they were shown and find the exact request instead of guessing. An id arriving from a
+proxy is kept, so one request can be followed across services.
+
+An unhandled error returns that reference and nothing else — never a stack trace, never
+the exception text. The traceback goes to the log. There is a test that fails if a
+secret detail ever reaches the response body.
+
+## Lists that do not grow without limit
+
+The queue and the audit trail take `limit` and `offset`, capped so one request cannot
+ask for a million rows, and answer with the totals in headers:
+
+    X-Total-Count   how many rows match, ignoring the window
+    X-Limit         how many were returned
+    X-Offset        where this window started
+    X-Has-More      "true" when another page exists
+
+Headers rather than an envelope, so the responses stay plain arrays. The queue's window
+is applied **after** the worst-first sort, not before — sorting a page instead of the
+list is the usual way paging quietly reorders things. The filter tabs count by status
+over the whole organisation via `/api/stats`, because counting the loaded window would
+understate every tab as soon as there is a second page.
+
 ## Forgotten passwords and confirming an address
 
 `EMAIL_BACKEND` decides how mail leaves. It defaults to **console**, which writes the

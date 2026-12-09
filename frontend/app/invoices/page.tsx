@@ -18,20 +18,36 @@ import type { InvoiceStatus } from "@/lib/types";
 
 type Filter = InvoiceStatus | "all";
 
+// The queue grows without limit, so only a window is fetched at a time
+const PAGE = 50;
+
 export default function InvoicesPage() {
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
 
-  const { data, error, loading, reload } = useAsync(() => api.invoices(), []);
-  const invoices = data ?? [];
+  // How many rows we have asked the API for — not how many pass the filters below
+  const [fetchLimit, setFetchLimit] = useState(PAGE);
+  const { data, error, loading, reload } = useAsync(
+    () => api.invoices({ limit: fetchLimit }),
+    [fetchLimit],
+  );
+  const invoices = data?.items ?? [];
+  const total = data?.total ?? invoices.length;
 
+  // Counted by the database over the whole organisation. Counting the loaded
+  // rows instead would understate every tab the moment paging kicks in.
+  const stats = useAsync(() => api.stats(), []);
   const counts = useMemo(() => {
-    const tally: Record<string, number> = { all: invoices.length };
+    const tally: Record<string, number> = {
+      all: stats.data?.total_invoices ?? invoices.length,
+    };
     for (const status of STATUS_ORDER) {
-      tally[status] = invoices.filter((invoice) => invoice.status === status).length;
+      tally[status] =
+        stats.data?.by_status?.[status] ??
+        invoices.filter((invoice) => invoice.status === status).length;
     }
     return tally;
-  }, [invoices]);
+  }, [invoices, stats.data]);
 
   const shown = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -171,6 +187,24 @@ export default function InvoicesPage() {
           </tbody>
         </table>
       )}
+
+      {data?.hasMore ? (
+        <div className="flex flex-wrap items-center gap-3 mt-6">
+          <button
+            type="button"
+            className="btn"
+            disabled={loading}
+            onClick={() => setFetchLimit((count) => count + PAGE)}
+          >
+            {loading ? "Loading…" : `Show more`}
+          </button>
+          <span className="text-[14px] text-mute nums">
+            {invoices.length} of {total} loaded
+          </span>
+        </div>
+      ) : total > PAGE ? (
+        <p className="text-[14px] text-mute mt-6 nums">All {total} shown.</p>
+      ) : null}
     </>
   );
 }

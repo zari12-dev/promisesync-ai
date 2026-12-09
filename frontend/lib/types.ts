@@ -177,6 +177,7 @@ export interface UploadResponse {
 
 export interface DashboardStats {
   total_invoices: number;
+  by_status: Record<string, number>;
   overbilled: number;
   pending_review: number;
   verified: number;

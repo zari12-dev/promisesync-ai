@@ -1,9 +1,10 @@
 """Purchase orders, deals and the audit trail — read-only lists."""
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api import paging
 from app.api.deps import current_user
 from app.api.errors import ERROR_RESPONSES
 from app.core.database import get_session
@@ -64,7 +65,9 @@ def list_deals(
 def list_audit_events(
     invoice_number: str | None = Query(default=None),
     event_type: str | None = Query(default=None),
-    limit: int = Query(default=200, ge=1, le=1000),
+    limit: int = paging.limit_param(200),
+    offset: int = paging.offset_param(),
+    response: Response = None,  # noqa: B008 — FastAPI fills this in
     session: Session = Depends(get_session),
     user: UserRecord = Depends(current_user),
 ) -> list[AuditEventOut]:
@@ -79,5 +82,9 @@ def list_audit_events(
     if event_type:
         statement = statement.where(AuditEventRecord.event_type == event_type)
 
-    records = session.scalars(statement.limit(limit))
+    total = paging.total_for(session, statement)
+    records = list(session.scalars(statement.limit(limit).offset(offset)))
+    if response is not None:
+        paging.describe(response, total, limit, offset, len(records))
+
     return [mapping.audit_out(r) for r in records]

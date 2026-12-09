@@ -65,6 +65,8 @@ def dashboard_stats(
 
     return DashboardStats(
         total_invoices=sum(counts.values()),
+        # Every status, zeros included, so the UI need not guess at a missing key
+        by_status={s.value: counts.get(s.value, 0) for s in InvoiceStatus},
         overbilled=overbilled,
         pending_review=pending,
         verified=counts.get(InvoiceStatus.VERIFIED.value, 0),

@@ -72,6 +72,47 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+export interface Page<T> {
+  items: T[];
+  total: number;
+  hasMore: boolean;
+}
+
+/** Like request, but also reads the paging headers the API sets. */
+async function requestPage<T>(path: string, init?: RequestInit): Promise<Page<T>> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      cache: "no-store",
+      credentials: "include",
+      ...init,
+    });
+  } catch {
+    throw new ApiError(OFFLINE, "BACKEND_UNREACHABLE", 0);
+  }
+
+  if (!response.ok) {
+    let detail = `Request failed (${response.status})`;
+    let code = "ERROR";
+    try {
+      const body = await response.json();
+      if (typeof body?.detail === "string") detail = body.detail;
+      if (typeof body?.code === "string") code = body.code;
+    } catch {
+      /* a non-JSON error body */
+    }
+    throw new ApiError(detail, code, response.status);
+  }
+
+  const items = (await response.json()) as T[];
+  const total = Number(response.headers.get("X-Total-Count") ?? items.length);
+  return {
+    items,
+    total: Number.isFinite(total) ? total : items.length,
+    hasMore: response.headers.get("X-Has-More") === "true",
+  };
+}
+
 function query(params: Record<string, string | number | undefined | null>): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -150,9 +191,16 @@ export const api = {
 
   stats: () => request<DashboardStats>("/api/stats"),
 
-  invoices: (options: { status?: InvoiceStatus | null; q?: string } = {}) =>
-    request<InvoiceSummary[]>(
-      `/api/invoices${query({ status: options.status, q: options.q })}`,
+  invoices: (
+    options: { status?: InvoiceStatus | null; q?: string; limit?: number; offset?: number } = {},
+  ) =>
+    requestPage<InvoiceSummary>(
+      `/api/invoices${query({
+        status: options.status,
+        q: options.q,
+        limit: options.limit,
+        offset: options.offset,
+      })}`,
     ),
 
   invoice: (invoiceNumber: string) =>

@@ -176,6 +176,9 @@ class DashboardStats(BaseModel):
     """The figures row on the dashboard."""
 
     total_invoices: int
+    # Every status with its org-wide count, so a paged queue can still show
+    # truthful tab counts rather than counts of the loaded window
+    by_status: dict[str, int] = {}
     overbilled: int
     pending_review: int
     verified: int
