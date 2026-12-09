@@ -31,6 +31,18 @@ services:
       - key: FRONTEND_ORIGIN
         sync: false
 
+      # Email. "console" only writes messages to the Render log, which is fine
+      # for your own testing and NOT fine for a customer: a password reset link
+      # they can never read is the same as no password reset. Switch this to
+      # "resend" (or "smtp") and fill in the key below before anyone else signs
+      # in. EMAIL_FROM must use a domain verified with the provider.
+      - key: EMAIL_BACKEND
+        value: console
+      - key: EMAIL_FROM
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+
       - key: QUICKBOOKS_CLIENT_ID
         sync: false
       - key: QUICKBOOKS_CLIENT_SECRET
