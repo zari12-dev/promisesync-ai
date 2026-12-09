@@ -120,6 +120,30 @@ export const api = {
       body: JSON.stringify({ password }),
     }),
 
+  forgotPassword: (email: string) =>
+    request<{ detail: string }>("/api/auth/password/forgot", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    }),
+
+  resetPassword: (token: string, newPassword: string) =>
+    request<User>("/api/auth/password/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, new_password: newPassword }),
+    }),
+
+  verifyEmail: (token: string) =>
+    request<User>("/api/auth/email/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    }),
+
+  resendVerification: () =>
+    request<{ detail: string }>("/api/auth/email/verify/resend", { method: "POST" }),
+
   me: () => request<User>("/api/auth/me"),
 
   health: () => request<{ status: string; app: string; environment: string }>("/health"),

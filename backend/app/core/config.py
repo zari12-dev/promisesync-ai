@@ -17,6 +17,20 @@ class Settings(BaseSettings):
     # How the session cookie is scoped. Left empty it is worked out from the
     # environment, which is almost always what you want — see session_samesite.
     cookie_samesite: str = ""
+
+    # Email. "console" writes messages to the log and sends nothing, which is
+    # the right default: password reset works on a laptop with no signup, and
+    # the link to click appears in the output. "smtp" or "resend" to send.
+    email_backend: str = "console"
+    email_from: str = "PromiseSync AI <noreply@promisesync.local>"
+
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_use_ssl: bool = False
+
+    resend_api_key: str = ""
     database_url: str = ""
 
     # Encrypts the ERP tokens stored in the connections table.

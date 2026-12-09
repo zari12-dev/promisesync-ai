@@ -253,6 +253,24 @@ true, which is right for local development. **Set it to false anywhere reachable
 people then join an existing organisation with an invite code, which keeps working
 either way.
 
+## Forgotten passwords and confirming an address
+
+`EMAIL_BACKEND` decides how mail leaves. It defaults to **console**, which writes the
+message to the log and sends nothing — so password reset works on a laptop with no
+provider signed up for, and the link to click is right there in the output. Set it to
+`smtp` (any mail server, including a free Gmail app password) or `resend` (an HTTP API,
+for hosts that block SMTP ports) to really send.
+
+A reset link is a way into an account, so: only its SHA-256 is stored, it expires in an
+hour, it works once, asking for a new one cancels the old, and **using it signs every
+session out** — the usual reason to reset is that someone else may have the old
+password. `/password/forgot` answers identically whether or not the address has an
+account, since saying otherwise would turn it into a way to discover who is registered,
+and it is rate-limited because it sends mail.
+
+Confirming an address is the same mechanism with a separate purpose, so neither kind of
+link can do the other's job.
+
 ## Retiring an organisation
 
 An organisation is **closed, never deleted**. Deleting is not available and never will

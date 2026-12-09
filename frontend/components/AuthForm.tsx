@@ -164,6 +164,13 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
             aria-describedby={signup ? "password-help" : undefined}
             required
           />
+          {!signup ? (
+            <p className="text-[13px] m-0 mt-1.5">
+              <Link href="/forgot-password" className="text-teal no-underline hover:underline">
+                Forgotten your password?
+              </Link>
+            </p>
+          ) : null}
           {signup ? (
             <p
               id="password-help"

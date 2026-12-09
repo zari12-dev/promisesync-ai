@@ -22,13 +22,16 @@ from app.core.security import (
 )
 from app.models.user import UserRecord
 from app.schemas.auth import (
+    ForgotPasswordRequest,
     LoginRequest,
     PasswordConfirm,
+    ResetPasswordRequest,
+    TokenRequest,
     PasswordChangeRequest,
     SignupRequest,
     UserOut,
 )
-from app.services import auth
+from app.services import accounts, auth
 
 router = APIRouter(prefix="/auth", tags=["auth"], responses=ERROR_RESPONSES)
 
@@ -71,6 +74,7 @@ def as_user_out(user: UserRecord) -> UserOut:
         organisation_name=org.name,
         organisation_invite_code=org.invite_code,
         organisation_closed=org.is_closed,
+        email_verified=user.email_verified_at is not None,
     )
 
 
@@ -232,3 +236,91 @@ def close_organisation(
 
     response_body = as_user_out(user)
     return response_body
+
+
+@router.post("/password/forgot", status_code=202)
+def forgot_password(
+    body: ForgotPasswordRequest,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict[str, str]:
+    """Email a reset link.
+
+    The answer is the same whether or not that address has an account. Saying
+    "no such user" would turn this into a way to find out who is registered.
+    The attempt is counted too, so it cannot be used to send mail repeatedly.
+    """
+    address = client_address(request)
+
+    if auth.too_many_failures(session, body.email, address):
+        minutes = int(ATTEMPT_WINDOW.total_seconds() // 60)
+        raise api_error(
+            429,
+            "TOO_MANY_ATTEMPTS",
+            f"Too many attempts. Try again in {minutes} minutes.",
+        )
+
+    auth.record_attempt(session, body.email, address, successful=False)
+    accounts.send_reset_link(session, body.email)
+    session.commit()
+
+    return {
+        "detail": "If that address has an account, a reset link is on its way."
+    }
+
+
+@router.post("/password/reset", response_model=UserOut)
+def reset_password(
+    body: ResetPasswordRequest,
+    response: Response,
+    session: Session = Depends(get_session),
+) -> UserOut:
+    """Set a new password from the emailed link, then sign in."""
+    peek = accounts.claim_preview(session, body.token)
+    reject_weak_password(body.new_password, peek.email if peek else "")
+
+    user = accounts.reset_password(session, body.token, body.new_password)
+    if user is None:
+        raise api_error(
+            400,
+            "INVALID_RESET_LINK",
+            "That link is not valid any more. Ask for a new one.",
+        )
+
+    auth.clear_failures(session, user.email)
+    token = auth.start_session(session, user)
+    session.commit()
+
+    set_session_cookie(response, token)
+    return as_user_out(user)
+
+
+@router.post("/email/verify", response_model=UserOut)
+def verify_email(
+    body: TokenRequest,
+    session: Session = Depends(get_session),
+) -> UserOut:
+    """Confirm an address from the emailed link."""
+    user = accounts.verify_email(session, body.token)
+    if user is None:
+        raise api_error(
+            400,
+            "INVALID_VERIFY_LINK",
+            "That link is not valid any more. Ask for a new one.",
+        )
+    session.commit()
+    return as_user_out(user)
+
+
+@router.post("/email/verify/resend", status_code=202)
+def resend_verification(
+    session: Session = Depends(get_session),
+    user: UserRecord = Depends(current_user),
+) -> dict[str, str]:
+    """Send the confirmation link again."""
+    if user.email_verified_at is not None:
+        raise api_error(409, "ALREADY_VERIFIED", "That address is already confirmed.")
+
+    accounts.send_verification_link(session, user)
+    session.commit()
+    return {"detail": "A confirmation link is on its way."}

@@ -43,6 +43,7 @@ export interface User {
   /** Share this with a colleague so they can join the same workspace. */
   organisation_invite_code: string;
   organisation_closed: boolean;
+  email_verified: boolean;
 }
 
 export interface InvoiceLine {

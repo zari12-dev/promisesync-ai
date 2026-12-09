@@ -81,7 +81,22 @@ https://your-api.onrender.com/api/connectors/google_meet/callback
 https://your-api.onrender.com/api/connectors/netsuite/callback
 ```
 
-## 6. Keep it awake
+## 6. Turn on email (optional, but password reset needs it)
+
+Without this, `EMAIL_BACKEND` stays `console` and reset links are only written to the
+Render logs — usable by you, not by a customer.
+
+The free way: a **Resend** account gives a free monthly allowance and works over HTTPS,
+which matters because many hosts block outbound SMTP. In Render add:
+
+    EMAIL_BACKEND=resend
+    RESEND_API_KEY=...
+    EMAIL_FROM=PromiseSync AI <noreply@your-verified-domain>
+
+Resend only sends from a domain you have verified with them. With no domain, keep
+`console` until you have one.
+
+## 7. Keep it awake
 
 A free web service sleeps after about 15 minutes idle and takes roughly a minute to
 answer the next request. That is survivable for a demo and **not** survivable while
