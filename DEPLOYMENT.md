@@ -25,8 +25,17 @@ every connection has to be re-authorised.
 
 ## 2. Deploy the API to Render
 
-1. render.com → sign up with GitHub (no card)
+1. render.com → sign up with GitHub
 2. **New → Blueprint** → pick this repository. It reads `render.yaml`
+
+> **If Render asks for a payment card, stop and check the runtime.** It demands
+> one before it will run a **Docker** service. `render.yaml` therefore uses
+> Render's native Python runtime, which needs no card — the app is plain FastAPI
+> installed with pip, so Docker bought us nothing here. `backend/Dockerfile` is
+> kept for hosts that do want one. If you are still asked, create the service by
+> hand instead: **New → Web Service**, root directory `backend`, runtime Python,
+> build `pip install -r requirements.txt`, start
+> `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
 3. Render will ask for the values marked `sync: false`. Fill in:
 
 | Variable | Value |
@@ -41,8 +50,9 @@ every connection has to be re-authorised.
 
 4. Deploy. Note the URL, e.g. `https://promisesync-api.onrender.com`
 
-The container runs `alembic upgrade head` before starting, so the schema is
-migrated on every deploy.
+The start command runs `alembic upgrade head` before launching the server, so the
+schema is migrated on every deploy. The free tier gives you no shell, and the
+alternative is a schema that silently lags the code.
 
 **Check it:** open `https://your-api.onrender.com/health/ready`. It should answer
 `{"status":"ready","database":"ok"}` — which also proves it reached Supabase.

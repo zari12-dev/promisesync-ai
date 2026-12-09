@@ -1,16 +1,33 @@
 # Render blueprint for the API. The frontend goes to Vercel separately.
 #
+# This uses Render's native Python runtime rather than Docker, deliberately:
+# Render asks for a payment card before it will run a Docker service, and the
+# app is plain FastAPI installed with pip, so Docker bought us nothing here.
+# backend/Dockerfile is kept for hosts that do want one, and for local parity.
+#
 # Every secret is marked sync:false, so Render asks for it in the dashboard and
 # it is never written into the repository.
 services:
   - type: web
     name: promisesync-api
-    runtime: docker
+    runtime: python
     rootDir: backend
-    dockerfilePath: ./Dockerfile
     plan: free
     healthCheckPath: /health/ready
+
+    buildCommand: pip install --no-cache-dir -r requirements.txt
+
+    # Migrations run on start: the free tier gives no shell, and the
+    # alternative is a schema that silently lags the code.
+    startCommand: >-
+      alembic upgrade head &&
+      uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+
     envVars:
+      # Match the version the project is developed and tested against
+      - key: PYTHON_VERSION
+        value: "3.13.3"
+
       - key: APP_NAME
         value: PromiseSync AI
       - key: ENVIRONMENT
@@ -71,5 +88,8 @@ services:
       - key: TEAMS_CLIENT_SECRET
         sync: false
 
+      # NetSuite client id and secret are deliberately absent: that integration
+      # lives inside each customer's own NetSuite account, so they supply their
+      # own keys and we store them encrypted per organisation.
       - key: NETSUITE_REDIRECT_URI
         sync: false

@@ -103,3 +103,111 @@ def test_readiness_proves_the_database_answers(anon_client):
 def test_neither_health_route_needs_a_session(anon_client, path):
     """Monitoring must not have to sign in."""
     assert anon_client.get(path).status_code == 200
+
+
+# ---------- the Render blueprint itself ----------
+#
+# This file is what actually gets deployed, and nothing checked it until a
+# missing EMAIL_* entry would have shipped password-reset links to a log file
+# no customer can read.
+
+import pathlib
+
+import yaml
+
+BLUEPRINT = pathlib.Path(__file__).resolve().parents[2] / "render.yaml"
+
+
+def blueprint() -> dict:
+    return yaml.safe_load(BLUEPRINT.read_text(encoding="utf-8"))["services"][0]
+
+
+def env_of(service: dict) -> dict:
+    return {entry["key"]: entry for entry in service["envVars"]}
+
+
+def test_the_blueprint_is_valid_yaml_and_describes_one_free_web_service():
+    service = blueprint()
+
+    assert service["type"] == "web"
+    assert service["plan"] == "free"
+    assert service["rootDir"] == "backend"
+
+
+def test_it_does_not_use_docker():
+    """Render demands a payment card before it will run a Docker service.
+
+    The app is plain FastAPI installed with pip, so the native runtime costs
+    nothing and keeps the deployment reachable without a card.
+    """
+    service = blueprint()
+
+    assert service["runtime"] == "python"
+    assert "dockerfilePath" not in service
+    # Non-Docker services must say how to build themselves
+    assert "requirements.txt" in service["buildCommand"]
+
+
+def test_migrations_run_before_the_server_starts():
+    """The free tier gives no shell, so there is no other moment to run them."""
+    start = blueprint()["startCommand"]
+
+    assert "alembic upgrade head" in start
+    assert start.index("alembic") < start.index("uvicorn")
+    assert "$PORT" in start, "the host chooses the port"
+
+
+def test_the_health_check_points_at_a_route_that_exists():
+    """A health check aimed at a missing path fails every deploy.
+
+    Read from the OpenAPI schema rather than app.routes: since FastAPI 0.165
+    an included router stays wrapped in the route list, so app.routes shows
+    only the top-level entries and never the paths underneath.
+    """
+    from app.main import app
+
+    path = blueprint()["healthCheckPath"]
+
+    assert path == "/health/ready", "the plain /health check never touches the database"
+    assert path in app.openapi()["paths"]
+
+
+def test_no_secret_is_written_into_the_repository():
+    for key, entry in env_of(blueprint()).items():
+        if any(word in key for word in ("SECRET", "KEY", "PASSWORD", "DATABASE_URL")):
+            if key == "PYTHON_VERSION":
+                continue
+            assert entry.get("sync") is False, f"{key} must be set in the dashboard"
+            assert "value" not in entry, f"{key} has a literal value in the repository"
+
+
+def test_open_signup_is_off_where_anyone_can_reach_it():
+    env = env_of(blueprint())
+
+    assert env["ALLOW_OPEN_SIGNUP"]["value"] == "false"
+    assert env["ENVIRONMENT"]["value"] == "production"
+
+
+def test_every_setting_the_app_reads_is_declared():
+    """A setting the blueprint forgets silently falls back to its default.
+
+    That is how the email settings were nearly shipped as "console", which
+    would have sent every customer's reset link to a log only we can read.
+    """
+    from app.core.config import Settings
+
+    declared = {key.lower() for key in env_of(blueprint())}
+    # Deliberate omissions, each for a stated reason
+    exempt = {
+        "cookie_samesite",      # an override; production default is correct
+        "netsuite_client_id",   # per organisation, stored encrypted
+        "netsuite_client_secret",
+        "smtp_host",            # only for EMAIL_BACKEND=smtp
+        "smtp_port",
+        "smtp_username",
+        "smtp_password",
+        "smtp_use_ssl",
+    }
+    missing = sorted(set(Settings.model_fields) - declared - exempt)
+
+    assert not missing, f"render.yaml never declares: {', '.join(missing)}"
