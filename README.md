@@ -7,6 +7,11 @@ Checks each supplier invoice against the purchase order, the deals agreed in ema
 - `backend/` - Python + FastAPI
 - `frontend/` - Next.js + TypeScript + Tailwind
 
+## Deploying
+
+See [DEPLOYMENT.md](DEPLOYMENT.md). It runs free on Supabase, Render and Vercel with
+no payment card, and explains what that free setup cannot do.
+
 ## Running it
 
 Two processes. Start the backend first.

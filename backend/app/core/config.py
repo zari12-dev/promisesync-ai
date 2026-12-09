@@ -13,6 +13,10 @@ class Settings(BaseSettings):
     # for local development; set ALLOW_OPEN_SIGNUP=false anywhere reachable, and
     # people join by invite code instead.
     allow_open_signup: bool = True
+
+    # How the session cookie is scoped. Left empty it is worked out from the
+    # environment, which is almost always what you want — see session_samesite.
+    cookie_samesite: str = ""
     database_url: str = ""
 
     # Encrypts the ERP tokens stored in the connections table.
@@ -59,6 +63,30 @@ class Settings(BaseSettings):
         if url.startswith("postgres://"):
             return "postgresql+psycopg://" + url[len("postgres://") :]
         return url
+
+    @property
+    def is_development(self) -> bool:
+        return self.environment.strip().lower() == "development"
+
+    @property
+    def session_samesite(self) -> str:
+        """SameSite for the session cookie.
+
+        Locally the app and the API are both on localhost, so they are the same
+        site and "lax" is right. Deployed they are not: the frontend sits on one
+        host and the API on another, and a Lax cookie is simply not sent on a
+        cross-site request — everyone would appear signed out with no error
+        anywhere. "none" is required there, and the browser only accepts it on a
+        secure cookie, which is why the two are decided together.
+        """
+        if self.cookie_samesite.strip():
+            return self.cookie_samesite.strip().lower()
+        return "lax" if self.is_development else "none"
+
+    @property
+    def session_cookie_secure(self) -> bool:
+        """HTTPS-only outside development, and always when SameSite is none."""
+        return not self.is_development or self.session_samesite == "none"
 
     @property
     def allowed_origins(self) -> list[str]:

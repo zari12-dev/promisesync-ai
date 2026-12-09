@@ -40,9 +40,10 @@ def set_session_cookie(response: Response, token: str) -> None:
         value=token,
         max_age=int(SESSION_TTL.total_seconds()),
         httponly=True,
-        samesite="lax",
-        # Only over HTTPS once this is not local development
-        secure=settings.environment != "development",
+        # Lax locally, none once deployed: the app and the API are different
+        # sites there, and a Lax cookie would never be sent
+        samesite=settings.session_samesite,
+        secure=settings.session_cookie_secure,
         path="/",
     )
 

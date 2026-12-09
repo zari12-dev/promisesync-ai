@@ -1,0 +1,63 @@
+# Render blueprint for the API. The frontend goes to Vercel separately.
+#
+# Every secret is marked sync:false, so Render asks for it in the dashboard and
+# it is never written into the repository.
+services:
+  - type: web
+    name: promisesync-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health/ready
+    envVars:
+      - key: APP_NAME
+        value: PromiseSync AI
+      - key: ENVIRONMENT
+        value: production
+      - key: MAX_UPLOAD_MB
+        value: "10"
+      # Nobody may start a new organisation on a reachable deployment;
+      # colleagues join with an invite code instead
+      - key: ALLOW_OPEN_SIGNUP
+        value: "false"
+
+      # Set these in the Render dashboard, not here
+      - key: DATABASE_URL
+        sync: false
+      - key: ENCRYPTION_KEY
+        sync: false
+      # Your deployed frontend, e.g. https://promisesync.vercel.app
+      - key: FRONTEND_ORIGIN
+        sync: false
+
+      - key: QUICKBOOKS_CLIENT_ID
+        sync: false
+      - key: QUICKBOOKS_CLIENT_SECRET
+        sync: false
+      - key: QUICKBOOKS_REDIRECT_URI
+        sync: false
+      - key: QUICKBOOKS_ENVIRONMENT
+        value: sandbox
+
+      - key: ZOOM_CLIENT_ID
+        sync: false
+      - key: ZOOM_CLIENT_SECRET
+        sync: false
+      - key: ZOOM_REDIRECT_URI
+        sync: false
+
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        sync: false
+
+      - key: TEAMS_CLIENT_ID
+        sync: false
+      - key: TEAMS_CLIENT_SECRET
+        sync: false
+
+      - key: NETSUITE_REDIRECT_URI
+        sync: false
