@@ -4,7 +4,7 @@ import Link from "next/link";
 import { api } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
 import { absMoney, day, money } from "@/lib/format";
-import { headline, REASON_LABEL } from "@/lib/status";
+import { headline, REASON_LABEL, STATUS, rowClass } from "@/lib/status";
 import {
   Confidence,
   Empty,
@@ -12,6 +12,7 @@ import {
   EventPill,
   Figures,
   InvoiceLink,
+  PoRef,
   Loading,
   SectionTitle,
   StatusPill,
@@ -28,7 +29,7 @@ export default function DashboardPage() {
   if (error) {
     return (
       <>
-        <h1 className="text-[clamp(30px,4vw,44px)]">Invoice review</h1>
+        <h1 className="text-[clamp(26px,3.4vw,38px)]">Invoice review</h1>
         <ErrorNote
           message={error}
           onRetry={() => {
@@ -44,7 +45,7 @@ export default function DashboardPage() {
   if (stats.loading && !stats.data) {
     return (
       <>
-        <h1 className="text-[clamp(30px,4vw,44px)]">Invoice review</h1>
+        <h1 className="text-[clamp(26px,3.4vw,38px)]">Invoice review</h1>
         <Loading what="Reading the ledger" />
       </>
     );
@@ -59,24 +60,44 @@ export default function DashboardPage() {
   return (
     <>
       <header>
-        <h1 className="text-[clamp(30px,4vw,44px)]">
+        <h1 className="text-[clamp(26px,3.4vw,38px)]">
           {empty
             ? "Nothing to review yet"
             : headline(s.overbilled, s.pending_review, absMoney(s.overbilled_amount))}
         </h1>
-        <p className="text-mute mt-3 max-w-[68ch]">
+        <p className="text-mute mt-2 text-[15px]">
           {empty
-            ? "Upload a purchase order export, the call transcripts and the supplier invoices. Each invoice is checked against its order and the deals agreed on those calls."
-            : `${s.purchase_orders} purchase order${s.purchase_orders === 1 ? "" : "s"} and ${s.deals} deal${s.deals === 1 ? "" : "s"} found in call transcripts are being used to check ${s.total_invoices} invoice${s.total_invoices === 1 ? "" : "s"}.`}
+            ? "Upload orders, transcripts and invoices to begin."
+            : `${s.total_invoices} invoices checked against ${s.purchase_orders} orders and ${s.deals} deals from calls.`}
         </p>
 
         <div className="mt-7">
           <Figures
             items={[
-              { value: s.open_reviews, label: "Open reviews", tone: "teal" },
-              { value: s.overbilled, label: "Overbilled", tone: "red" },
-              { value: s.pending_review, label: "Pending review", tone: "amber" },
-              { value: absMoney(s.overbilled_amount), label: "Overbilled amount" },
+              {
+                value: s.overbilled,
+                label: "Overbilled",
+                tone: "red",
+                hint: "Billed above the order or the agreed deal.",
+              },
+              {
+                value: absMoney(s.overbilled_amount),
+                label: "At stake",
+                tone: "amber",
+                hint: "What those invoices would cost if paid.",
+              },
+              {
+                value: s.pending_review,
+                label: "Needs a person",
+                tone: "teal",
+                hint: "Too unclear to settle automatically.",
+              },
+              {
+                value: s.total_invoices - s.overbilled - s.pending_review,
+                label: "Cleared",
+                tone: "green",
+                hint: "Matched the order and the call.",
+              },
             ]}
           />
         </div>
@@ -125,10 +146,13 @@ export default function DashboardPage() {
                 </thead>
                 <tbody>
                   {needsAttention.map((invoice) => (
-                    <tr key={invoice.invoice_number}>
+                    <tr
+                      key={invoice.invoice_number}
+                      className={rowClass[STATUS[invoice.status].tone]}
+                    >
                       <td data-label="Invoice">
                         <InvoiceLink invoiceNumber={invoice.invoice_number} />
-                        <div className="text-[13px] text-mute">{invoice.po_number}</div>
+                        <div className="text-[13px]"><PoRef po={invoice.po_number} /></div>
                       </td>
                       <td data-label="Vendor">{invoice.vendor}</td>
                       <td data-label="Billed" className="nums">
@@ -192,8 +216,8 @@ export default function DashboardPage() {
 
             <div className="mt-7">
               <SectionTitle>Reading quality</SectionTitle>
-              <p className="text-[14px] text-mute mt-0 mb-3">
-                Below 90% confidence an invoice goes to a person whatever the figures say.
+              <p className="text-[13px] text-mute mt-0 mb-3">
+                Below 90% a person decides.
               </p>
               {(invoices.data?.items ?? []).slice(0, 5).map((invoice) => (
                 <div

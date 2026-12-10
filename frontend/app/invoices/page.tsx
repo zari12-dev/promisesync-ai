@@ -5,12 +5,13 @@ import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
 import { absMoney, day, money, sign } from "@/lib/format";
-import { REASON_LABEL, STATUS, STATUS_ORDER } from "@/lib/status";
+import { REASON_LABEL, STATUS, STATUS_ORDER, rowClass } from "@/lib/status";
 import {
   Confidence,
   Empty,
   ErrorNote,
   InvoiceLink,
+  PoRef,
   Loading,
   StatusPill,
 } from "@/components/Bits";
@@ -69,12 +70,8 @@ export default function InvoicesPage() {
   return (
     <>
       <header>
-        <h1 className="text-[clamp(28px,3.6vw,40px)]">Review queue</h1>
-        <p className="text-mute mt-3 max-w-[68ch]">
-          Worst first. An invoice is overbilled when it asks for more than the purchase
-          order and the agreed deals allow; it is pending review when something could not
-          be settled by the rules alone.
-        </p>
+        <h1 className="text-[clamp(26px,3.2vw,36px)]">Review queue</h1>
+        <p className="text-mute mt-2 text-[15px]">Worst first.</p>
       </header>
 
       <div className="flex flex-wrap items-center gap-2 mt-7 mb-4">
@@ -131,7 +128,7 @@ export default function InvoicesPage() {
               <th className="nums">Billed</th>
               <th className="nums">Expected</th>
               <th className="nums">Difference</th>
-              <th>Read</th>
+              <th>Confidence</th>
               <th>Status</th>
             </tr>
           </thead>
@@ -139,10 +136,13 @@ export default function InvoicesPage() {
             {shown.map((invoice) => {
               const direction = sign(invoice.variance);
               return (
-                <tr key={invoice.invoice_number}>
+                <tr
+                  key={invoice.invoice_number}
+                  className={rowClass[STATUS[invoice.status].tone]}
+                >
                   <td data-label="Invoice">
                     <InvoiceLink invoiceNumber={invoice.invoice_number} />
-                    <div className="text-[13px] text-mute">{invoice.po_number}</div>
+                    <div className="text-[13px]"><PoRef po={invoice.po_number} /></div>
                   </td>
                   <td data-label="Vendor">{invoice.vendor}</td>
                   <td data-label="Due" className="nums whitespace-nowrap">
@@ -157,17 +157,17 @@ export default function InvoicesPage() {
                   <td data-label="Difference" className="nums">
                     {direction > 0 ? (
                       <span className="text-red font-semibold">
-                        {absMoney(invoice.variance)} over
+                        +{absMoney(invoice.variance)}
                       </span>
                     ) : direction < 0 ? (
                       <span className="text-amber font-semibold">
-                        {absMoney(invoice.variance)} under
+                        -{absMoney(invoice.variance)}
                       </span>
                     ) : (
-                      <span className="text-mute">No difference</span>
+                      <span className="text-mute">—</span>
                     )}
                   </td>
-                  <td data-label="Read">
+                  <td data-label="Confidence">
                     <Confidence value={invoice.extraction_confidence} />
                   </td>
                   <td data-label="Status">

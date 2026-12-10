@@ -22,19 +22,36 @@ export function Tag({ tone = "mute", children }: { tone?: Tone; children: React.
 export function Figures({
   items,
 }: {
-  items: { value: React.ReactNode; label: string; tone?: Tone }[];
+  items: {
+    value: React.ReactNode;
+    label: string;
+    tone?: Tone;
+    hint?: string;
+  }[];
 }) {
   return (
-    <div
-      className="figrow"
-      style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
-    >
-      {items.map((item) => (
-        <div key={item.label} className="fig">
-          <b className={item.tone ? textClass[item.tone] : undefined}>{item.value}</b>
-          <span>{item.label}</span>
-        </div>
-      ))}
+    <div className="statgrid">
+      {items.map((item) => {
+        // A count of zero is good news here, not an alarm. Colouring it like
+        // one teaches people to ignore the colour.
+        const quiet = item.value === 0 || item.value === "0";
+        return (
+          <div
+            key={item.label}
+            className={[
+              "statcard",
+              item.tone ? `t-${item.tone}` : "",
+              quiet ? "quiet" : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+          >
+            <b>{item.value}</b>
+            <span>{item.label}</span>
+            {item.hint ? <em>{item.hint}</em> : null}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -84,6 +101,16 @@ export function ErrorNote({ message, onRetry }: { message: string; onRetry?: () 
         </button>
       ) : null}
     </div>
+  );
+}
+
+/** The PO an invoice names, or a plain statement that it names none. */
+export function PoRef({ po }: { po: string | null }) {
+  if (po) return <span className="text-mute">{po}</span>;
+  return (
+    <span className="text-amber font-medium" title="This invoice carries no purchase order number">
+      No purchase order
+    </span>
   );
 }
 

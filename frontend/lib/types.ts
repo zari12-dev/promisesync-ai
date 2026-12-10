@@ -17,7 +17,9 @@ export type ReasonCode =
   | "UNCONFIRMED_DEAL"
   | "LOW_CONFIDENCE"
   | "UNDERBILLED"
-  | "AMBIGUOUS_DEAL";
+  | "AMBIGUOUS_DEAL"
+  | "CREDIT_NOTE"
+  | "INCOMPLETE_READ";
 
 export type DealType = "credit" | "shortfall" | "percent_discount";
 
@@ -101,13 +103,16 @@ export interface Decision {
 export interface InvoiceSummary {
   invoice_number: string;
   vendor: string;
-  po_number: string;
-  invoice_date: string;
-  due_date: string;
-  subtotal: Money;
-  tax: Money;
-  total_due: Money;
+  po_number: string | null;
+  /** Null when the PDF could not be read in full. See `missing`. */
+  invoice_date: string | null;
+  due_date: string | null;
+  subtotal: Money | null;
+  tax: Money | null;
+  total_due: Money | null;
   extraction_confidence: number;
+  /** Plain names of the fields that could not be read. Empty when whole. */
+  missing: string[];
   status: InvoiceStatus;
   reason_code: ReasonCode | null;
   expected_amount: Money | null;
@@ -126,6 +131,15 @@ export interface BreakdownStep {
   note: string | null;
 }
 
+export interface SourceFile {
+  role: "invoice" | "purchase_order" | "transcript" | string;
+  filename: string;
+  /** Null when the file itself is no longer held — the name is still shown. */
+  document_id: number | null;
+  content_type: string | null;
+  size_bytes: number | null;
+}
+
 export interface InvoiceDetail extends InvoiceSummary {
   payment_terms: string | null;
   source_file: string;
@@ -135,6 +149,7 @@ export interface InvoiceDetail extends InvoiceSummary {
   decision: Decision | null;
   allowed_action: DecisionAction | null;
   breakdown: BreakdownStep[];
+  sources: SourceFile[];
 }
 
 export interface AuditEvent {

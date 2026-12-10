@@ -3,32 +3,43 @@
 /* ---------------------------------------------------------------------------
    PromiseSync AI — a ledger, not a dashboard.
 
-   Near-monochrome on purpose: ink on white, hairline rules, one brand colour
-   (deep teal). Colour is never decoration — red, amber and green appear only
-   where they carry a status. Every pair below is light / dark.
+   Cool slate and a single structural blue. This is software that tells a
+   finance team their supplier overcharged them, so it is built to look like
+   infrastructure rather than a consumer app: neutrals carry nearly all of
+   the surface, and colour is never decoration — red, amber and green appear
+   only where they carry a status.
+
+   The greys are tinted towards blue rather than green. A warm or teal grey
+   reads as a brand; a cool one reads as a tool, and lets the status colours
+   be the only thing in the room that is actually saturated.
+
+   Every pair below is light / dark, and every foreground clears 4.5:1 on the
+   surface it sits on.
    --------------------------------------------------------------------------- */
 
 :root {
   color-scheme: light dark;
 
-  --c-bg:      light-dark(#ffffff, #0d1416);
-  --c-raised:  light-dark(#ffffff, #101a1c);
-  --c-surface: light-dark(#f4f6f6, #121c1e);
-  --c-ink:     light-dark(#14161a, #e7ecec);
-  --c-mute:    light-dark(#5b6168, #9aa6a8);
-  --c-rule:    light-dark(#dcdfe2, #24302f);
+  --c-bg:      light-dark(#ffffff, #0a0e14);
+  --c-raised:  light-dark(#ffffff, #111722);
+  --c-surface: light-dark(#f5f7fa, #161d2a);
+  --c-ink:     light-dark(#0f1623, #e6ebf4);
+  --c-mute:    light-dark(#596579, #8a97ad);
+  --c-rule:    light-dark(#dde3ec, #222c3c);
 
-  --c-teal:    light-dark(#0b5d63, #5cc2c8);
-  --c-tealbg:  light-dark(#e6f0f0, #123033);
+  /* The accent is still called "teal" so every call site keeps working.
+     It is the blue a bank statement is printed in, not a brand colour. */
+  --c-teal:    light-dark(#1d4ed8, #5c9dff);
+  --c-tealbg:  light-dark(#e8eefc, #13213a);
 
-  --c-red:     light-dark(#b3261e, #ff8a80);
-  --c-redbg:   light-dark(#fbeceb, #3a1b1a);
-  --c-amber:   light-dark(#8a5a00, #f2c46d);
-  --c-amberbg: light-dark(#fbf3e2, #33290f);
-  --c-green:   light-dark(#2f6b3a, #8fd19e);
-  --c-greenbg: light-dark(#eaf2ec, #16301d);
+  --c-red:     light-dark(#c0261c, #ff6b63);
+  --c-redbg:   light-dark(#fdecea, #3a1a19);
+  --c-amber:   light-dark(#8a5a00, #e9b949);
+  --c-amberbg: light-dark(#fdf4e3, #33280f);
+  --c-green:   light-dark(#15803d, #4ec97e);
+  --c-greenbg: light-dark(#e9f5ed, #112a1c);
 
-  --c-oncolor: light-dark(#ffffff, #06201f);
+  --c-oncolor: light-dark(#ffffff, #0a0e14);
 }
 
 @theme inline {
@@ -123,51 +134,213 @@
     font-size: 13px;
   }
 
+  /* ---------- stat cards ----------
+     The four figures at the top of a page are the first thing anyone reads,
+     and in a room they are read from across it. Each carries its own colour
+     so "overbilled" and "open reviews" are told apart before the words are,
+     with a weight bar on top that makes the row scan as a set. */
+  .statgrid {
+    display: grid;
+    gap: 14px;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  }
+
+  .statcard {
+    position: relative;
+    overflow: hidden;
+    padding: 18px 18px 16px;
+    border: 1px solid var(--c-rule);
+    border-radius: 12px;
+    background: var(--c-raised);
+    transition: transform 0.14s ease, box-shadow 0.14s ease;
+  }
+
+  .statcard::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 4px;
+    background: var(--tone, var(--c-ink));
+  }
+
+  .statcard:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 20px light-dark(rgba(16, 24, 32, 0.09), rgba(0, 0, 0, 0.42));
+  }
+
+  .statcard b {
+    display: block;
+    font-family: var(--font-serif);
+    font-weight: 400;
+    font-size: clamp(30px, 3.8vw, 42px);
+    line-height: 1.05;
+    font-variant-numeric: tabular-nums;
+    color: var(--tone, var(--c-ink));
+  }
+
+  .statcard span {
+    display: block;
+    margin-top: 7px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--c-mute);
+  }
+
+  .statcard em {
+    display: block;
+    margin-top: 10px;
+    font-style: normal;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--c-mute);
+  }
+
+  /* A figure worth nothing is not worth shouting about. */
+  .statcard.quiet b {
+    color: var(--c-ink);
+  }
+
+  .statcard.quiet::before {
+    background: var(--c-rule);
+  }
+
+  .t-teal {
+    --tone: var(--c-teal);
+    background: linear-gradient(var(--c-tealbg), transparent 72%), var(--c-raised);
+  }
+
+  .t-red {
+    --tone: var(--c-red);
+    background: linear-gradient(var(--c-redbg), transparent 72%), var(--c-raised);
+  }
+
+  .t-amber {
+    --tone: var(--c-amber);
+    background: linear-gradient(var(--c-amberbg), transparent 72%), var(--c-raised);
+  }
+
+  .t-green {
+    --tone: var(--c-green);
+    background: linear-gradient(var(--c-greenbg), transparent 72%), var(--c-raised);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .statcard {
+      transition: none;
+    }
+
+    .statcard:hover {
+      transform: none;
+    }
+  }
+
   /* ---------- the ledger table ---------- */
   .ledger {
     width: 100%;
-    border-collapse: collapse;
-    font-size: 15px;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 14px;
   }
 
   .ledger th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
     text-align: left;
     font-weight: 600;
-    font-size: 12px;
-    letter-spacing: 0.04em;
+    font-size: 11px;
+    letter-spacing: 0.07em;
     text-transform: uppercase;
     color: var(--c-mute);
-    border-bottom: 2px solid var(--c-ink);
-    padding: 0 10px 8px 0;
+    background: var(--c-bg);
+    border-bottom: 1px solid var(--c-rule);
+    padding: 0 14px 9px 0;
     white-space: nowrap;
   }
 
   .ledger td {
     border-bottom: 1px solid var(--c-rule);
-    padding: 12px 10px 12px 0;
-    vertical-align: top;
+    padding: 13px 14px 13px 0;
+    vertical-align: middle;
+  }
+
+  /* The row a person is reading should be obvious without being loud, and the
+     status colour belongs on the row, not only in the pill — a queue is read
+     by scanning down the left edge. */
+  .ledger tbody tr {
+    transition: background 0.12s ease;
   }
 
   .ledger tbody tr:hover {
     background: var(--c-surface);
   }
 
-  /* ---------- status pills ---------- */
-  .pill {
-    display: inline-block;
-    white-space: nowrap;
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    padding: 3px 9px;
-    border-radius: 99px;
+  .ledger tbody tr td:first-child {
+    border-left: 3px solid transparent;
+    padding-left: 12px;
   }
 
-  .pill-red   { background: var(--c-redbg);   color: var(--c-red); }
-  .pill-amber { background: var(--c-amberbg); color: var(--c-amber); }
-  .pill-green { background: var(--c-greenbg); color: var(--c-green); }
-  .pill-teal  { background: var(--c-tealbg);  color: var(--c-teal); }
-  .pill-mute  { background: var(--c-surface); color: var(--c-mute); }
+  .ledger tbody tr.row-red td:first-child { border-left-color: var(--c-red); }
+  .ledger tbody tr.row-amber td:first-child { border-left-color: var(--c-amber); }
+  .ledger tbody tr.row-green td:first-child { border-left-color: var(--c-green); }
+  .ledger tbody tr.row-teal td:first-child { border-left-color: var(--c-teal); }
+
+  /* ---------- status pills ----------
+     A dot carries the status for anyone who cannot separate the hues, so the
+     pill never depends on colour alone. */
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    padding: 3px 10px 3px 8px;
+    border-radius: 99px;
+    border: 1px solid transparent;
+  }
+
+  .pill::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 99px;
+    background: currentColor;
+    flex: none;
+  }
+
+  .pill-red {
+    background: var(--c-redbg);
+    color: var(--c-red);
+    border-color: light-dark(#f3c9c5, #5a2724);
+  }
+
+  .pill-amber {
+    background: var(--c-amberbg);
+    color: var(--c-amber);
+    border-color: light-dark(#ecd9ab, #4d3c17);
+  }
+
+  .pill-green {
+    background: var(--c-greenbg);
+    color: var(--c-green);
+    border-color: light-dark(#bfdfca, #1d4430);
+  }
+
+  .pill-teal {
+    background: var(--c-tealbg);
+    color: var(--c-teal);
+    border-color: light-dark(#c3d4f7, #1e3358);
+  }
+
+  .pill-mute {
+    background: var(--c-surface);
+    color: var(--c-mute);
+    border-color: var(--c-rule);
+  }
 
   /* ---------- controls ---------- */
   .btn {

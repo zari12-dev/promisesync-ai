@@ -25,6 +25,15 @@ export const pillClass: Record<Tone, string> = {
   mute: "pill pill-mute",
 };
 
+/** The coloured edge on a table row, so a queue can be scanned down one side. */
+export const rowClass: Record<Tone, string> = {
+  red: "row-red",
+  amber: "row-amber",
+  green: "row-green",
+  teal: "row-teal",
+  mute: "",
+};
+
 export const textClass: Record<Tone, string> = {
   red: "text-red",
   amber: "text-amber",
@@ -83,6 +92,14 @@ export const REASON: Record<ReasonCode, string> = {
   AMBIGUOUS_DEAL:
     "A deal was agreed, but this order has several lines and the deal does not say "
     + "which one it applies to. No figure is shown, because any figure would be a guess.",
+  CREDIT_NOTE:
+    "This document's total is below zero, so it is a credit note rather than a bill. "
+    + "It is kept with the invoices so the audit trail is complete, but it is not "
+    + "something to approve for payment.",
+  INCOMPLETE_READ:
+    "Part of this PDF could not be read, so there is nothing to check the "
+    + "invoice against. The missing fields are listed below; open the file "
+    + "and type in what it says.",
 };
 
 export const REASON_LABEL: Record<ReasonCode, string> = {
@@ -92,6 +109,8 @@ export const REASON_LABEL: Record<ReasonCode, string> = {
   LOW_CONFIDENCE: "Low read confidence",
   UNDERBILLED: "Underbilled",
   AMBIGUOUS_DEAL: "Deal cannot be priced",
+  CREDIT_NOTE: "Credit note, not a bill",
+  INCOMPLETE_READ: "Could not be read in full",
 };
 
 export const ACTION: Record<DecisionAction, { label: string; blurb: string }> = {

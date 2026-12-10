@@ -15,6 +15,11 @@ const NAV = [
 
 /** Pages that get no navigation: you are not signed in yet. */
 const BARE_PATHS = [
+  "/about",
+  "/security",
+  "/integrations",
+  "/how-it-works",
+  "/welcome",
   "/login",
   "/signup",
   "/forgot-password",

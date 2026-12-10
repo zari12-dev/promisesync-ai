@@ -164,10 +164,13 @@ export default function AccessRequestsPage() {
                 <strong>{result.organisation_name}</strong> is set up. Invite
                 code: <code>{result.invite_code}</code>
               </p>
+              {/* email_sent is what actually happened, not what was
+                  configured — the send may simply have failed. Either way
+                  the approval stands and the code above still works. */}
               <p className="m-0 mt-2 text-[14px] text-mute">
                 {result.email_sent
                   ? "The code has been emailed to them."
-                  : "Email is not switched on yet, so nothing was sent — pass this code on yourself."}
+                  : "Nothing was emailed — either email is not switched on, or the send failed. They are still approved, so pass this code on yourself."}
               </p>
             </div>
           ))}

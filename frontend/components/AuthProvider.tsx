@@ -6,7 +6,20 @@ import { api, ApiError } from "@/lib/api";
 import type { User } from "@/lib/types";
 
 /** Pages you can reach without being signed in. */
-const PUBLIC_PATHS = ["/login", "/signup", "/forgot-password", "/reset-password", "/verify-email"];
+const PUBLIC_PATHS = [
+  // Everything a visitor may read before they have an account.
+  "/welcome",
+  "/how-it-works",
+  "/integrations",
+  "/security",
+  "/about",
+  "/request-access",
+  "/login",
+  "/signup",
+  "/forgot-password",
+  "/reset-password",
+  "/verify-email",
+];
 
 interface AuthValue {
   user: User | null;
@@ -73,9 +86,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!loading && !user && !isPublic && !offline) {
-      router.replace("/login");
+      // Somebody who has never been here lands on the front door, not on a
+      // password box. Anywhere deeper, they meant to sign in.
+      router.replace(pathname === "/" ? "/welcome" : "/login");
     }
-  }, [loading, user, isPublic, offline, router]);
+  }, [loading, user, isPublic, offline, router, pathname]);
 
   const signOut = useCallback(async () => {
     try {
