@@ -69,7 +69,7 @@ pytest
 
 1. **Upload** `.csv` purchase orders, `.vtt` call transcripts and `.pdf` invoices on `/upload`. They are read in that order whatever order you drop them in, so an invoice is always matched against data that is already saved.
 2. **Parsers** turn each file into the schemas in `app/schemas/`: `po_csv.py`, `invoice_pdf.py`, `transcript.py`.
-3. **Extraction** (`app/extraction/deals.py`) finds credits, shortfalls and percentage discounts in the supplier's own words. A deal is only created when the quote appears word for word in the transcript.
+3. **Extraction** (`app/extraction/`) finds credits, shortfalls and percentage discounts in the supplier's own words. A deal is only created when the quote appears word for word in the transcript. Two finders run: `deals.py` by rule, and `ai.py` with a language model when one is configured.
 4. **Rules** (`app/rules/matching.py`) decide the status. The first rule that matches wins: no PO, overbilled, a deal neither firm nor accepted, low read confidence, underbilled, otherwise verified.
 5. **Review** on `/invoices/{invoice_number}`: the arithmetic, the matched purchase order, every deal with its quote, and the one decision the status allows.
 6. **Audit** on `/audit`: every document read, deal found, match computed and decision
@@ -323,6 +323,74 @@ and it is rate-limited because it sends mail.
 
 Confirming an address is the same mechanism with a separate purpose, so neither kind of
 link can do the other's job.
+
+### When the provider has a bad minute
+
+Sending goes through `deliver`, which **never raises**. It tries, retries a blip twice
+with a short pause, and returns whether the message went; the failure is logged with
+the request id rather than thrown.
+
+That is not politeness, it is the enumeration guard again. `/password/forgot` answers
+202 whether or not the address has an account — but a send only happens when the
+account exists, so if a failed send raised, a real address would 500 and an unknown one
+would 202. The mail provider would have become an account oracle, and only on the day
+it was switched on. Approving an access request takes the same care for a different
+reason: a provider outage must not un-admit a company, so the approval stands and the
+reviewer is told the code needs passing on by hand.
+
+A bad API key or an unverified sender domain is **not** retried. Those fail the same way
+however often they are asked, and retrying only delays the error.
+
+Before trusting any of it, send one for real:
+
+```bash
+.venv/Scripts/python.exe scripts/check_email.py you@yourdomain.com
+```
+
+It prints the settings in force, sends one message, and on failure names the usual
+causes. A reset link nobody receives looks exactly like one that worked.
+
+## Reading transcripts with a language model
+
+Three regular expressions catch `we'll credit you $150` and miss `we'll knock a
+hundred and fifty off the next one` — the same promise, worded differently. That gap
+is what `AI_BACKEND` closes. It defaults to **none**: the rule-based extractor runs
+alone, exactly as it always has. Set it to `gemini` or `anthropic` and give that
+one's key to turn a model on.
+
+Three rules hold it together, and none is optional.
+
+**The model proposes. It never decides.** A proposal becomes a Deal only after it has
+been checked against the transcript, and then goes through the same matching rules as
+a rule-found deal. Nothing a model says reaches an invoice verdict unexamined.
+
+**A quote must be in the transcript word for word.** The rule-based extractor already
+works this way, and it is the defence against invention: a model that paraphrases,
+embellishes or imagines a promise has its proposal dropped. It chooses which lines
+matter; it does not get to write them. Quoting the buyer is dropped too, as is an
+acceptance whose words are not in the file — an agreement nobody can point to did not
+happen.
+
+**AI proposals stay under the auto-apply threshold.** A deal counts only at
+`MIN_CONFIDENCE` (0.90) or above. `AI_CONFIDENCE_CEILING` defaults to 0.89, and the
+module caps it there regardless of the setting, so a deal a model found always reaches
+a person. Raising it is a decision about money, not a tuning knob.
+
+If both finders see the same promise, **the rules win** — a regex deal can be
+re-derived from the text years later in an audit, and a model's cannot.
+
+A model that cannot be reached costs nothing: the rule-based deals are returned alone
+and the upload succeeds. Only the transcript is ever sent — never invoices, purchase
+orders, amounts or the audit trail — and a test fails if anything else is attached to
+the request.
+
+To see what a model and a prompt are actually worth before paying for them:
+
+```bash
+.venv/Scripts/python.exe scripts/check_ai.py tests/fixtures/transcript_teams_PO-104.vtt
+```
+
+It prints what the rules found, what the model added, and what counts.
 
 ## Retiring an organisation
 

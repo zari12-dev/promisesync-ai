@@ -149,6 +149,40 @@ EMAIL_FROM=PromiseSync AI <noreply@your-verified-domain>
 Resend only sends from a domain you have verified with them. With no domain, leave
 it as `console`.
 
+### Step by step
+
+1. Sign up at [resend.com](https://resend.com) — free tier, no card, 3,000 messages
+   a month
+2. **Domains → Add Domain** → enter a domain you own
+3. Copy the DNS records it shows (an MX, and TXT records for SPF and DKIM) into your
+   domain registrar. Verification usually lands within the hour
+4. **API Keys → Create API Key** → sending permission is enough
+5. Add the three variables above to the API project in Vercel, then **Redeploy**
+
+### Then prove it actually sends
+
+Do not assume. A reset link nobody receives looks exactly like one that worked —
+the endpoint answers 202 either way, deliberately.
+
+```bash
+cd backend
+.venv/Scripts/python.exe scripts/check_email.py you@yourdomain.com
+```
+
+Run it with the same values you put in Vercel. It prints the settings in force, sends
+one real message, and on failure names the usual causes — wrong key, unverified
+sender domain, DNS not live yet.
+
+**No domain of your own?** Resend lets you send to *your own* address without one,
+which is enough to test. It will not reach a customer, so keep `console` until the
+domain is verified — that way the link at least lands in the logs where you can read
+it out to someone, rather than vanishing.
+
+**If the provider goes down**, nothing breaks: sending never raises. A reset silently
+logs the failure (and still answers 202, so it cannot be used to discover who has an
+account), and an approved company stays approved — the screen tells the reviewer the
+invite code needs passing on by hand.
+
 ---
 
 ## Deploying again, later
