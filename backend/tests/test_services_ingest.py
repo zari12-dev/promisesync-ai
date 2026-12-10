@@ -293,3 +293,38 @@ def test_an_unsupported_file_is_reported_not_crashed(new_session):
     assert report.outcome == "rejected"
     assert report.errors == ["Unsupported file type"]
     session.close()
+
+
+# ---------- what a file is called has nothing to do with what is in it ----------
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "chair-invoice.pdf",            # named after the thing bought
+        "quickbook invoice.pdf",        # a space, and the name of another system
+        "INVOICE_FINAL (2).PDF",        # upper case extension, brackets
+        "فیکٹری بل.pdf",                 # not written in English
+        "....pdf",                      # no name to speak of
+    ],
+)
+def test_an_invoice_is_read_whatever_the_file_is_called(session, org, filename):
+    """Suppliers name their files anything. The invoice number comes from
+    inside the document, so the name outside it must not decide anything."""
+    report = save_invoice(session, org.id, read_fixture(INV_2285), filename)
+
+    assert report.ok, report.errors
+    assert report.outcome == "saved"
+    assert report.invoice_number == "INV-2285"
+    assert report.po_numbers == ["PO-111"]
+
+
+def test_a_renamed_copy_is_still_the_same_invoice(session, org):
+    """Renaming a file does not make it a second invoice — the bytes decide.
+    This is why a re-upload under a new name looks like "nothing happened":
+    it was recognised, not ignored, and the report says so."""
+    save_invoice(session, org.id, read_fixture(INV_2285), "chair-invoice.pdf")
+    again = save_invoice(session, org.id, read_fixture(INV_2285), "chair-invoice-v2.pdf")
+
+    assert again.outcome == "duplicate"
+    assert "already on file as INV-2285" in again.message
+    assert count(session, InvoiceRecord) == 1

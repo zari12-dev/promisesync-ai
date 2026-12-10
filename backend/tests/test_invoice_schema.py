@@ -40,12 +40,20 @@ def test_invoice_2281_is_valid():
     assert inv.lines[0].quantity == 100
 
 
-def test_invoice_without_lines_is_rejected():
+def test_an_invoice_whose_lines_could_not_be_read_is_still_an_invoice():
+    """This required at least one line until the contract was changed on
+    purpose. Demanding a readable table threw away the invoices laid out
+    in ways the parser does not know — the ones a person most needs to
+    see. The gap is named instead, and the matching rules refuse to judge
+    an invoice that has one."""
     data = inv_2281()
     data["lines"] = []
+    data["missing"] = ["line items"]
 
-    with pytest.raises(ValidationError):
-        Invoice(**data)
+    invoice = Invoice(**data)
+
+    assert invoice.lines == []
+    assert invoice.missing == ["line items"]
 
 
 def test_confidence_above_100_percent_is_rejected():

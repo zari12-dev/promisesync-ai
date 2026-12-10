@@ -224,3 +224,76 @@ def test_allowed_action_per_status():
     assert allowed_action(InvoiceStatus.PENDING_REVIEW) == DecisionAction.CONFIRM_MATCH
     assert allowed_action(InvoiceStatus.VERIFIED) is None
     assert allowed_action(InvoiceStatus.RESOLVED) is None
+
+# ---------- a document that owes money the other way ----------
+
+CREDIT_NOTE = invoice(
+    "CN-9001", "Acme Wholesale Supply", "PO-104", "2026-11-10",
+    ("Widget A (Standard)", 100, "10.00"), "1000.00",
+)
+CREDIT_NOTE = CREDIT_NOTE.model_copy(update={"total_due": Decimal("-500.00")})
+
+
+def test_a_credit_note_never_reaches_verified():
+    """A total below zero reads to the variance rules as billing far less
+    than agreed, which ends at "verified" — approving a document that owes
+    money in the other direction. It has to be a person's call instead."""
+    result = match_invoice(CREDIT_NOTE, POS["PO-104"], [])
+
+    assert result.status == InvoiceStatus.PENDING_REVIEW
+    assert result.reason_code == ReasonCode.CREDIT_NOTE
+
+
+def test_a_credit_note_is_judged_before_the_missing_po_rule():
+    """With no order to check it against it is a credit note first: telling
+    a reviewer "no purchase order" sends them looking for the wrong thing."""
+    result = match_invoice(CREDIT_NOTE, None, [])
+
+    assert result.reason_code == ReasonCode.CREDIT_NOTE
+
+
+def test_a_nil_invoice_is_a_bill_not_a_credit_note():
+    """Zero is not below zero, and a nil invoice is still an invoice."""
+    nil = INV_2281.model_copy(update={"total_due": Decimal("0.00")})
+
+    result = match_invoice(nil, POS["PO-104"], [])
+
+    assert result.reason_code != ReasonCode.CREDIT_NOTE
+
+
+# ---------- an invoice with holes in it gets no verdict ----------
+
+def test_an_invoice_with_a_gap_is_never_judged():
+    """Every rule below reasons about figures. Comparing a total that was
+    never read against a purchase order does not give a cautious answer —
+    it gives a confident wrong one."""
+    partial = INV_2281.model_copy(update={"missing": ["total due"], "total_due": None})
+
+    result = match_invoice(partial, POS["PO-104"], [])
+
+    assert result.status == InvoiceStatus.PENDING_REVIEW
+    assert result.reason_code == ReasonCode.INCOMPLETE_READ
+
+
+def test_a_gap_outranks_even_the_credit_note_rule():
+    """A total below zero that was itself only half read says nothing."""
+    partial = INV_2281.model_copy(
+        update={"missing": ["line items"], "total_due": Decimal("-5.00")}
+    )
+
+    assert match_invoice(partial, POS["PO-104"], []).reason_code == ReasonCode.INCOMPLETE_READ
+
+
+def test_an_unread_total_always_needs_signoff():
+    """An unknown amount could be any amount. Treating it as small is how
+    a large one gets approved without anybody looking at it."""
+    partial = INV_2281.model_copy(update={"missing": ["total due"], "total_due": None})
+
+    assert needs_signoff(partial) is True
+
+
+def test_a_whole_invoice_is_still_judged_normally():
+    """The gap rule must not swallow the ordinary path."""
+    result = match_invoice(INV_2281, POS["PO-104"], [])
+
+    assert result.reason_code != ReasonCode.INCOMPLETE_READ

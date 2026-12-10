@@ -2,7 +2,13 @@
 
 import pytest
 
-from tests.conftest import ALL_FILES, TEST_USER_NAME, upload_payload
+from app.core.config import settings
+from tests.conftest import (
+    ALL_FILES,
+    TEST_USER_NAME,
+    read_fixture,
+    upload_payload,
+)
 
 GOOD_NOTE = "Called Tom at Acme and confirmed the shortfall and the credit."
 
@@ -319,3 +325,249 @@ def test_stats_on_an_empty_database_are_zeroes_not_nulls(client):
     assert body["total_invoices"] == 0
     assert body["total_billed"] == "0.00"
     assert body["overbilled_amount"] == "0.00"
+
+
+# ---------- an invoice with no purchase order number ----------
+
+# Zoho's layout, which shares no label with the ACME template and names no PO.
+NO_PO_INVOICE = b"""%PDF-placeholder"""
+
+ZOHO_TEXT = """Abeer Ahmad
+INVOICE
+# INV-000013
+Invoice Date : 09 Dec 2026
+Due Date : 09 Dec 2026
+# Item & Description Qty Rate Amount
+1 software development services 160.00 35.00 5,600.00
+Sub Total 5,600.00
+Total $5,600.00
+"""
+
+
+@pytest.fixture
+def po_less_invoice(client, monkeypatch):
+    """Upload an invoice that names no purchase order, and return its number."""
+    from app.parsers import invoice_pdf
+
+    real = invoice_pdf.parse_invoice_pdf
+    monkeypatch.setattr(
+        "app.services.ingest.parse_invoice_pdf",
+        lambda content, source: invoice_pdf.parse_invoice_text(ZOHO_TEXT, source),
+    )
+    response = client.post(
+        "/api/uploads",
+        files=[("files", ("zoho.pdf", b"%PDF-1.4 anything", "application/pdf"))],
+    )
+    assert response.status_code == 200, response.text
+    assert real is invoice_pdf.parse_invoice_pdf
+    return "INV-000013"
+
+
+def test_an_invoice_with_no_po_is_saved_and_waits_for_a_person(po_less_invoice, client):
+    rows = client.get("/api/invoices").json()
+    mine = [r for r in rows if r["invoice_number"] == po_less_invoice]
+
+    assert len(mine) == 1, "the invoice must reach the queue"
+    assert mine[0]["po_number"] is None
+    assert mine[0]["status"] == "pending_review"
+    assert mine[0]["reason_code"] == "PO_NOT_FOUND"
+
+
+def test_the_review_page_opens_for_an_invoice_with_no_po(po_less_invoice, client):
+    """It used to return 500: the response schema still demanded a string,
+    so clicking the invoice showed an empty page."""
+    response = client.get(f"/api/invoices/{po_less_invoice}")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["po_number"] is None
+    assert body["purchase_order"] is None
+    assert body["vendor"] == "Abeer Ahmad"
+    assert body["total_due"] == "5600.00"
+    assert len(body["lines"]) == 1
+
+
+def test_a_po_less_invoice_shows_no_order_and_no_deals(po_less_invoice, client):
+    """There is nothing to match it against, and the page says so.
+
+    The route also skips the lookup rather than letting `po_number == None`
+    compile to `IS NULL`. That guard cannot be proven here: purchase orders
+    and deals both have a NOT NULL po_number, so no row could ever match.
+    It stays because the day one of those columns becomes nullable, the
+    silent failure would be an invoice paired with a stranger's order.
+    """
+    body = client.get(f"/api/invoices/{po_less_invoice}").json()
+
+    assert body["purchase_order"] is None
+    assert body["deals"] == []
+
+
+def test_re_uploading_a_po_less_invoice_is_a_duplicate_not_a_crash(
+    po_less_invoice, client, monkeypatch
+):
+    """The duplicate branch reported [po_number] without asking if there was one.
+
+    The first upload worked, so the queue looked right; sending the same file
+    again returned a 500. Nothing in the suite covered the second upload of a
+    file that names no purchase order.
+    """
+    from app.parsers import invoice_pdf
+
+    monkeypatch.setattr(
+        "app.services.ingest.parse_invoice_pdf",
+        lambda content, source: invoice_pdf.parse_invoice_text(ZOHO_TEXT, source),
+    )
+    response = client.post(
+        "/api/uploads",
+        files=[("files", ("zoho.pdf", b"%PDF-1.4 anything", "application/pdf"))],
+    )
+
+    assert response.status_code == 200, response.text
+    report = response.json()["reports"][0]
+    assert report["ok"] is True
+    assert report["outcome"] == "duplicate"
+    assert report["po_numbers"] == []
+
+
+# ---------- the files behind the verdict ----------
+
+def test_the_review_page_links_the_transcript_and_the_po_export(loaded_client):
+    """A reviewer told "the supplier agreed to a credit" must be able to
+    read that sentence themselves. Our quote is our word for it."""
+    body = loaded_client.get("/api/invoices/INV-2281").json()
+
+    by_role = {s["role"]: s for s in body["sources"]}
+    assert set(by_role) == {"invoice", "purchase_order", "transcript"}
+
+    assert by_role["invoice"]["filename"].endswith(".pdf")
+    assert by_role["purchase_order"]["filename"].endswith(".csv")
+    assert by_role["transcript"]["filename"].endswith(".vtt")
+
+    for source in by_role.values():
+        assert source["document_id"] is not None, f"{source['filename']} is not openable"
+        assert source["size_bytes"] > 0
+
+
+def test_each_source_file_actually_opens(loaded_client):
+    body = loaded_client.get("/api/invoices/INV-2281").json()
+
+    for source in body["sources"]:
+        response = loaded_client.get(f"/api/documents/{source['document_id']}/download")
+        assert response.status_code == 200, source["filename"]
+        assert len(response.content) == source["size_bytes"]
+        assert source["filename"] in response.headers["content-disposition"]
+
+
+def test_one_transcript_carrying_two_deals_is_listed_once(loaded_client):
+    body = loaded_client.get("/api/invoices/INV-2281").json()
+
+    transcripts = [s["filename"] for s in body["sources"] if s["role"] == "transcript"]
+    assert len(transcripts) == len(set(transcripts))
+
+
+def test_an_invoice_with_no_po_still_offers_its_own_file(po_less_invoice, client):
+    body = client.get(f"/api/invoices/{po_less_invoice}").json()
+
+    roles = {s["role"] for s in body["sources"]}
+    assert roles == {"invoice"}, "no order and no transcript, but the invoice is there"
+
+
+def test_a_real_quickbooks_pdf_survives_the_whole_upload_path(client, monkeypatch):
+    """The parser reading a file is not the same as the invoice arriving in
+    the queue with a verdict on it. This drives the real PDF that failed in
+    use through upload, saving and review, which is where the gaps were."""
+    monkeypatch.setattr(settings, "invoice_date_order", "month_first")
+
+    body = client.post(
+        "/api/uploads",
+        files=[
+            (
+                "files",
+                (
+                    "quickbooks-invoice.pdf",
+                    read_fixture("quickbooks_invoice_1045.pdf"),
+                    "application/pdf",
+                ),
+            )
+        ],
+    ).json()
+    report = body["reports"][0]
+    assert report["ok"], report["errors"]
+    assert report["invoice_number"] == "1045"
+
+    # It has no PO, so it must be waiting for a person — not lost.
+    detail = client.get("/api/invoices/1045").json()
+    assert detail["status"] == "pending_review"
+    assert detail["reason_code"] == "PO_NOT_FOUND"
+    assert detail["po_number"] is None
+    assert len(detail["lines"]) == 1
+
+    # And the reviewer can open the file it came from.
+    source = next(s for s in detail["sources"] if s["role"] == "invoice")
+    assert client.get(f"/api/documents/{source['document_id']}/download").status_code == 200
+
+    assert any(s["invoice_number"] == "1045" for s in client.get("/api/invoices").json())
+
+
+def test_a_real_credit_note_pdf_reaches_the_review_queue(client, monkeypatch):
+    """The QuickBooks PDF whose discount takes the total below zero. It used
+    to be refused outright, so a real supplier document left no trace at
+    all — the opposite of what an audit trail is for."""
+    monkeypatch.setattr(settings, "invoice_date_order", "month_first")
+
+    body = client.post(
+        "/api/uploads",
+        files=[
+            (
+                "files",
+                (
+                    "quickbooks-invoice.pdf",
+                    read_fixture("quickbooks_credit_note_1001.pdf"),
+                    "application/pdf",
+                ),
+            )
+        ],
+    ).json()
+    report = body["reports"][0]
+    assert report["ok"], report["errors"]
+
+    detail = client.get("/api/invoices/1001").json()
+    assert detail["total_due"] == "-2144550.00"
+    assert detail["status"] == "pending_review"
+    assert detail["reason_code"] == "CREDIT_NOTE"
+    assert detail["allowed_action"] is not None, "a person must be able to decide"
+
+
+def test_a_scanned_pdf_reaches_the_review_queue_with_its_gaps(client):
+    """A picture of an invoice with no text in it. It used to be parsed,
+    flagged and then dropped, so it reached no reviewer at all. The whole
+    point of the queue is that a document nobody can read ends up in it."""
+    import io as _io
+
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=595, height=842)
+    buffer = _io.BytesIO()
+    writer.write(buffer)
+
+    body = client.post(
+        "/api/uploads",
+        files=[("files", ("photo-of-invoice.pdf", buffer.getvalue(), "application/pdf"))],
+    ).json()
+    report = body["reports"][0]
+    assert report["ok"], report["errors"]
+
+    listed = client.get("/api/invoices").json()
+    row = next(r for r in listed if r["invoice_number"].startswith("UNREAD-"))
+    assert row["status"] == "pending_review"
+    assert row["reason_code"] == "INCOMPLETE_READ"
+    assert row["total_due"] is None
+    assert "total due" in row["missing"]
+    assert row["needs_signoff"] is True
+
+    detail = client.get(f"/api/invoices/{row['invoice_number']}").json()
+    assert detail["lines"] == []
+    assert detail["invoice_date"] is None
+    # And the reviewer can open the file to type it in.
+    assert any(s["role"] == "invoice" for s in detail["sources"])
