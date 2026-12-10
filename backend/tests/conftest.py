@@ -63,18 +63,32 @@ def upload_payload(names: list[str]) -> list[tuple[str, tuple[str, bytes, str]]]
 
 
 @pytest.fixture(autouse=True)
-def no_ambient_connector_credentials(monkeypatch):
+def no_ambient_credentials(monkeypatch):
     """Keep the suite away from whatever is in the developer's own .env.
 
-    A connector test must behave the same on a machine with real credentials
-    configured as on one without. Every provider's client id and secret are
-    cleared here, found by name rather than listed, so adding a sixth provider
-    cannot quietly leave a gap — which is exactly what happened when Zoom and
-    Google were added to a list that only cleared QuickBooks and NetSuite.
+    A test must behave the same on a machine with real credentials configured
+    as on one without. Every provider's client id and secret is cleared here,
+    found by name rather than listed, so adding a sixth provider cannot
+    quietly leave a gap — which is exactly what happened when Zoom and Google
+    were added to a list that only cleared QuickBooks and NetSuite.
+
+    The same applies to anything that talks to a third party on its own. When
+    a real GEMINI_API_KEY first appeared in a .env, the suite started calling
+    Google for real: it went from 46 seconds to 16 minutes and a test failed
+    because the ambient backend was no longer `none`. Tests must not spend
+    money or depend on a network, so the outbound backends are forced off
+    here. A test that wants one sets it itself.
     """
     for name in dir(settings):
-        if name.endswith(("_client_id", "_client_secret")):
+        if name.endswith(("_client_id", "_client_secret", "_api_key")):
             monkeypatch.setattr(settings, name, "")
+
+    # A developer who sets INVOICE_DATE_ORDER for their own suppliers must
+    # not change what the suite asserts. Tests that need another order say
+    # so themselves.
+    monkeypatch.setattr(settings, "invoice_date_order", "strict")
+    monkeypatch.setattr(settings, "ai_backend", "none")
+    monkeypatch.setattr(settings, "email_backend", "console")
 
 
 @pytest.fixture
