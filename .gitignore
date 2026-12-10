@@ -23,3 +23,7 @@ next-env.d.ts
 Thumbs.db
 .vscode/
 *.log
+
+# Claude Code's local settings for this machine: approved permissions and
+# the dev-server launch config. Personal to each developer, not the project.
+.claude/

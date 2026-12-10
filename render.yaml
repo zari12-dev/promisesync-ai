@@ -66,6 +66,32 @@ services:
       - key: ADMIN_EMAILS
         sync: false
 
+      # Reading transcripts with a language model. "none" is the shipped
+      # How suppliers write slash dates. "strict" refuses an ambiguous one
+      # such as 12/09/2026 and sends the invoice to a person, which is the
+      # safe default. Set "month_first" for QuickBooks and US templates, or
+      # "day_first" for UK, EU and PK ones - a declaration, not a guess.
+      - key: INVOICE_DATE_ORDER
+        value: strict
+
+      # default: the rule-based extractor runs alone, as it always has.
+      # Set AI_BACKEND to "gemini" or "anthropic" and give that one's key.
+      # A model only ever proposes - every proposal is checked against the
+      # transcript, and AI_CONFIDENCE_CEILING keeps it under the threshold
+      # at which a deal would apply itself to an invoice.
+      - key: AI_BACKEND
+        value: none
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: ANTHROPIC_MODEL
+        sync: false
+      - key: AI_CONFIDENCE_CEILING
+        sync: false
+
       - key: QUICKBOOKS_CLIENT_ID
         sync: false
       - key: QUICKBOOKS_CLIENT_SECRET

@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.connectors.base import FIRST_SYNC_DAYS, ConnectorError
-from app.extraction.deals import extract_deals
+from app.extraction import find_deals
 from app.models.connection import ConnectionRecord
 from app.models.user import UserRecord
 from app.parsers import meeting_transcript
@@ -73,7 +73,7 @@ def sync_transcripts(
             po_number=transcript.po_number,
         )
 
-        deals = extract_deals(transcript, meeting_transcript.raw_text(item))
+        deals = find_deals(transcript, meeting_transcript.raw_text(item))
         added = save_extracted_deals(session, connection.org_id, transcript, deals)
 
         deals_found += added

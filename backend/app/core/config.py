@@ -23,6 +23,33 @@ class Settings(BaseSettings):
     # rather than a database flag so it cannot be granted from inside the app.
     admin_emails: str = ""
 
+    # ---- how suppliers write slash dates ----
+    # 12/09/2026 is the ninth of December to most of the world and the
+    # twelfth of September in the United States, and a parser cannot tell
+    # which from the digits. Guessing wrong moves a due date by three
+    # months, so the default refuses an ambiguous slash date rather than
+    # pick one: such an invoice is kept and sent to a person.
+    #
+    # Set this when you know what your suppliers print:
+    #   "strict"       refuse the ambiguous ones (the default)
+    #   "month_first"  12/09/2026 is 9 December  (QuickBooks, US templates)
+    #   "day_first"    12/09/2026 is 12 September (UK, EU, PK templates)
+    invoice_date_order: str = "strict"
+
+    # ---- reading transcripts with a language model ----
+    # "none" keeps the rule-based extractor alone, which is what ships. The
+    # model only ever proposes: every proposal is checked against the
+    # transcript and then goes through the same matching rules.
+    ai_backend: str = "none"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.8-flash"
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-opus-5-5"
+
+    # Deliberately below rules.matching.MIN_CONFIDENCE, so a deal a model
+    # found always reaches a person. See app/extraction/ai.py.
+    ai_confidence_ceiling: float = 0.89
+
     # How the session cookie is scoped. Left empty it is worked out from the
     # environment, which is almost always what you want — see session_samesite.
     cookie_samesite: str = ""
