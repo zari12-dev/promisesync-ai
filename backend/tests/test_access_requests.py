@@ -334,20 +334,23 @@ def test_declining_sends_nothing(admin_client, anon_client, monkeypatch):
     """A rejection email is noise, and confirms the address reached a queue."""
     sent = []
     monkeypatch.setattr(
-        "app.services.access_requests.send", lambda m, **kw: sent.append(m)
+        "app.services.access_requests.deliver",
+        lambda m: (sent.append(m), True)[1],
     )
 
     anon_client.post("/api/access-requests", json=REQUEST)
     request_id = admin_client.get("/api/access-requests").json()[0]["id"]
     admin_client.post(f"/api/access-requests/{request_id}/decline", json={})
 
-    assert sent == []
+    to_them = [m for m in sent if m.to == REQUEST["email"]]
+    assert to_them == [], "the person turned down hears nothing"
 
 
 def test_approving_does_send(admin_client, anon_client, monkeypatch):
     sent = []
     monkeypatch.setattr(
-        "app.services.access_requests.send", lambda m, **kw: sent.append(m)
+        "app.services.access_requests.deliver",
+        lambda m: (sent.append(m), True)[1],
     )
 
     anon_client.post("/api/access-requests", json=REQUEST)
@@ -356,6 +359,77 @@ def test_approving_does_send(admin_client, anon_client, monkeypatch):
         f"/api/access-requests/{request_id}/approve"
     ).json()["invite_code"]
 
-    assert len(sent) == 1
-    assert sent[0].to == REQUEST["email"]
-    assert code in sent[0].body, "the invite code must be in the email"
+    to_them = [m for m in sent if m.to == REQUEST["email"]]
+    assert len(to_them) == 1
+    assert code in to_them[0].body, "the invite code must be in the email"
+
+
+# ---------- telling the reviewers ----------
+
+@pytest.fixture
+def outbox(monkeypatch):
+    """Catch what would have been emailed."""
+    sent = []
+    monkeypatch.setattr(
+        "app.services.access_requests.deliver",
+        lambda message: (sent.append(message), True)[1],
+    )
+    return sent
+
+
+def test_a_new_request_emails_every_admin(anon_client, monkeypatch, outbox):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "admin_emails", "boss@x.example, second@x.example")
+
+    anon_client.post("/api/access-requests", json=REQUEST)
+
+    assert sorted(m.to for m in outbox) == ["boss@x.example", "second@x.example"]
+    assert "Harbour Freight Ltd" in outbox[0].subject
+    assert REQUEST["email"] in outbox[0].body
+    assert REQUEST["note"] in outbox[0].body
+    assert "/access-requests" in outbox[0].body, "the reviewer needs the link"
+
+
+def test_correcting_a_request_does_not_ring_the_bell_again(
+    anon_client, monkeypatch, outbox
+):
+    """A queue that cries wolf stops being read."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "admin_emails", "boss@x.example")
+
+    anon_client.post("/api/access-requests", json=REQUEST)
+    anon_client.post(
+        "/api/access-requests", json={**REQUEST, "organisation_name": "Harbour Ltd"}
+    )
+
+    assert len(outbox) == 1
+
+
+def test_no_admins_means_no_email_and_no_error(anon_client, monkeypatch, outbox):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "admin_emails", "")
+
+    assert anon_client.post("/api/access-requests", json=REQUEST).status_code == 202
+    assert outbox == []
+
+
+def test_a_dead_mail_provider_cannot_lose_the_request(
+    anon_client, monkeypatch, session
+):
+    """The email is a convenience. The row is the record."""
+    from app.core.config import settings
+    from app.services.email import EmailError
+
+    monkeypatch.setattr(settings, "admin_emails", "boss@x.example")
+    monkeypatch.setattr(
+        "app.services.access_requests.deliver",
+        lambda message: (_ for _ in ()).throw(EmailError("provider down")),
+    )
+
+    response = anon_client.post("/api/access-requests", json=REQUEST)
+
+    assert response.status_code == 202, "the person asking must not see a failure"
+    assert session.scalar(select(AccessRequestRecord)) is not None

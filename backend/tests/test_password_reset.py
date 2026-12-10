@@ -24,7 +24,9 @@ NEW_PASSWORD = "a-brand-new-passphrase-42"
 def outbox(monkeypatch):
     """Catch what would have been emailed."""
     sent: list[Message] = []
-    monkeypatch.setattr(accounts, "send", lambda message, client=None: sent.append(message))
+    monkeypatch.setattr(
+        accounts, "deliver", lambda message: (sent.append(message), True)[1]
+    )
     return sent
 
 
