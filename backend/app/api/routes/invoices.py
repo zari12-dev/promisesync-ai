@@ -11,6 +11,7 @@ from app.api.errors import ERROR_RESPONSES, api_error
 from app.core.database import get_session
 from app.models.audit_event import AuditEventRecord
 from app.models.deal import DealRecord
+from app.models.document import DocumentRecord
 from app.models.decision import DecisionRecord
 from app.models.invoice import InvoiceRecord
 from app.models.purchase_order import PurchaseOrderRecord
@@ -105,23 +106,45 @@ def get_invoice(
     """One invoice with its PO, its deals and the arithmetic behind its status."""
     record = _load(session, user.org_id, invoice_number)
 
-    po_record = session.scalar(
-        select(PurchaseOrderRecord).where(
-            PurchaseOrderRecord.org_id == user.org_id,
-            PurchaseOrderRecord.po_number == record.po_number,
-        )
-    )
-    deal_records = list(
-        session.scalars(
-            select(DealRecord)
-            .where(
-                DealRecord.org_id == user.org_id,
-                DealRecord.po_number == record.po_number,
+    # With no PO number there is nothing to look up. Skipping also avoids
+    # `== None` compiling to `IS NULL`; today no purchase order or deal has a
+    # null number so nothing could match, but the day one does, the failure
+    # would be silent and would pair an invoice with a stranger's order.
+    po_record = None
+    deal_records: list[DealRecord] = []
+    if record.po_number:
+        po_record = session.scalar(
+            select(PurchaseOrderRecord).where(
+                PurchaseOrderRecord.org_id == user.org_id,
+                PurchaseOrderRecord.po_number == record.po_number,
             )
-            .order_by(DealRecord.meeting_at, DealRecord.id)
         )
-    )
-    return mapping.invoice_detail(record, po_record, deal_records)
+        deal_records = list(
+            session.scalars(
+                select(DealRecord)
+                .where(
+                    DealRecord.org_id == user.org_id,
+                    DealRecord.po_number == record.po_number,
+                )
+                .order_by(DealRecord.meeting_at, DealRecord.id)
+            )
+        )
+    # The files behind the numbers, looked up by name in one query rather
+    # than one per deal.
+    wanted = {record.source_file}
+    if po_record is not None and po_record.source_file:
+        wanted.add(po_record.source_file)
+    wanted.update(d.source_file for d in deal_records if d.source_file)
+    docs = {
+        d.filename: d
+        for d in session.scalars(
+            select(DocumentRecord).where(
+                DocumentRecord.org_id == user.org_id,
+                DocumentRecord.filename.in_(wanted),
+            )
+        )
+    }
+    return mapping.invoice_detail(record, po_record, deal_records, docs)
 
 
 @router.post("/{invoice_number}/decision", response_model=InvoiceDetail)

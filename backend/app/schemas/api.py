@@ -96,13 +96,19 @@ class InvoiceSummary(BaseModel):
 
     invoice_number: str
     vendor: str
-    po_number: str
-    invoice_date: date
-    due_date: date
-    subtotal: Decimal
-    tax: Decimal
-    total_due: Decimal
+    # An invoice may genuinely carry no purchase order number. The PO and
+    # deal shapes above are defined by one, so they stay required.
+    po_number: str | None = None
+    # All nullable: an invoice whose PDF could not be read in full is kept
+    # and shown with its gaps, rather than refused at the door. `missing`
+    # names them in plain words for the review page.
+    invoice_date: date | None = None
+    due_date: date | None = None
+    subtotal: Decimal | None = None
+    tax: Decimal | None = None
+    total_due: Decimal | None = None
     extraction_confidence: float
+    missing: list[str] = []
 
     status: InvoiceStatus
     reason_code: ReasonCode | None = None
@@ -123,6 +129,21 @@ class BreakdownStep(BaseModel):
     note: str | None = None
 
 
+class SourceFileOut(BaseModel):
+    """A file behind one of the numbers on the review page.
+
+    `document_id` is None when the file was uploaded before documents were
+    kept, or has since been removed: the name is still worth showing, and
+    the page says plainly that the file itself is not there.
+    """
+
+    role: str          # invoice | purchase_order | transcript
+    filename: str
+    document_id: int | None = None
+    content_type: str | None = None
+    size_bytes: int | None = None
+
+
 class InvoiceDetail(InvoiceSummary):
     """Everything the review page needs for one invoice."""
 
@@ -134,6 +155,8 @@ class InvoiceDetail(InvoiceSummary):
     decision: DecisionOut | None = None
     allowed_action: DecisionAction | None = None
     breakdown: list[BreakdownStep] = []
+    # The documents a reviewer can open to check the verdict themselves.
+    sources: list[SourceFileOut] = []
 
 
 class AuditEventOut(BaseModel):

@@ -113,6 +113,25 @@ def match_invoice(
     invoice: Invoice, po: PurchaseOrder | None, deals: list[Deal]
 ) -> MatchResult:
     """Give the invoice a status. The first rule that matches wins."""
+    # 0a. Part of the invoice could not be read.
+    # This is first of all, because every rule below reasons about figures.
+    # Comparing a total that was never read against a purchase order does
+    # not produce a cautious answer — it produces a confident wrong one.
+    if invoice.missing or invoice.total_due is None:
+        return MatchResult(
+            status=InvoiceStatus.PENDING_REVIEW, reason_code=ReasonCode.INCOMPLETE_READ
+        )
+
+    # 0b. A total below zero is a credit note, not a bill.
+    # This comes before everything, the PO rule included. The variance rules
+    # below read a negative total as billing far less than agreed, which
+    # leads to "verified" — approving money owed the other way. A credit
+    # note is a real document and is kept, but a person decides what it is.
+    if invoice.total_due < 0:
+        return MatchResult(
+            status=InvoiceStatus.PENDING_REVIEW, reason_code=ReasonCode.CREDIT_NOTE
+        )
+
     # 1. No PO found
     if po is None:
         return MatchResult(
@@ -159,7 +178,14 @@ def match_invoice(
 # ---------- Decisions ----------
 
 def needs_signoff(invoice: Invoice) -> bool:
-    """A person must tick sign-off above $5,000 or below 90% confidence."""
+    """A person must tick sign-off above $5,000 or below 90% confidence.
+
+    A total that could not be read counts as needing sign-off. It might be
+    any amount at all, and treating an unknown as if it were small is how
+    a large one gets approved without anybody looking.
+    """
+    if invoice.total_due is None:
+        return True
     return invoice.total_due > SIGNOFF_AMOUNT or invoice.extraction_confidence < MIN_CONFIDENCE
 
 

@@ -10,7 +10,7 @@ import hashlib
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.extraction.deals import extract_deals
+from app.extraction import find_deals
 from app.models.audit_event import AuditEventRecord
 from app.models.deal import DealRecord
 from app.models.invoice import InvoiceLineRecord, InvoiceRecord
@@ -73,13 +73,17 @@ def log_event(
 # ---------- purchase orders ----------
 
 def upsert_purchase_orders(
-    session: Session, org_id: int, orders: list
+    session: Session, org_id: int, orders: list, source_file: str | None = None
 ) -> tuple[list[str], list[str]]:
     """Save purchase orders for one organisation, updating any already held.
 
     Shared by the CSV upload and by the ERP connectors, so a purchase order
     means the same thing however it arrived. Returns the numbers saved and the
     numbers updated.
+
+    `source_file` is the export a row came out of, so the review page can
+    show it. A connector has none — the row came over an API, and claiming a
+    file that does not exist would be worse than showing nothing.
     """
     saved: list[str] = []
     updated: list[str] = []
@@ -105,6 +109,7 @@ def upsert_purchase_orders(
         existing.total_amount = po.total_amount
         existing.status = po.status
         existing.created_date = po.created_date
+        existing.source_file = source_file
 
         # Replace the lines outright: a re-sync is the authority on them
         existing.lines.clear()
@@ -139,7 +144,9 @@ def save_purchase_orders(
             errors=result.errors,
         )
 
-    saved, updated = upsert_purchase_orders(session, org_id, result.purchase_orders)
+    saved, updated = upsert_purchase_orders(
+        session, org_id, result.purchase_orders, source_file=filename
+    )
     numbers = saved + updated
     log_event(
         session,
@@ -264,7 +271,7 @@ def save_deals(
         )
 
     raw_text = content.decode("utf-8-sig", errors="replace")
-    deals = extract_deals(transcript, raw_text)
+    deals = find_deals(transcript, raw_text)
 
     if transcript.po_number is None:
         return FileReport(
@@ -351,7 +358,7 @@ def save_invoice(session: Session, org_id: int, content: bytes, filename: str) -
             message=f"This exact file is already on file as {same_file.invoice_number}.",
             invoice_number=same_file.invoice_number,
             status=InvoiceStatus(same_file.status),
-            po_numbers=[same_file.po_number],
+            po_numbers=[same_file.po_number] if same_file.po_number else [],
         )
 
     record = session.scalar(
@@ -389,6 +396,8 @@ def save_invoice(session: Session, org_id: int, content: bytes, filename: str) -
     record.source_file = invoice.source_file
     record.file_hash = file_hash
     record.extraction_confidence = invoice.extraction_confidence
+    # Stored as plain lines so the audit trail reads as it was written.
+    record.missing = "\n".join(invoice.missing) if invoice.missing else None
     record.status = InvoiceStatus.PENDING_REVIEW.value
     record.reason_code = None
     record.expected_amount = None
@@ -426,10 +435,15 @@ def save_invoice(session: Session, org_id: int, content: bytes, filename: str) -
         kind="invoice",
         ok=True,
         outcome="updated" if replaced else "saved",
-        message=f"Invoice {invoice.invoice_number} saved against {invoice.po_number}.",
+        message=(
+            f"Invoice {invoice.invoice_number} saved against {invoice.po_number}."
+            if invoice.po_number
+            else f"Invoice {invoice.invoice_number} saved. It carries no purchase "
+            "order number, so it is waiting for a person."
+        ),
         warnings=result.warnings,
         invoice_number=invoice.invoice_number,
-        po_numbers=[invoice.po_number],
+        po_numbers=[invoice.po_number] if invoice.po_number else [],
     )
 
 
@@ -443,20 +457,26 @@ def recompute_match(session: Session, record: InvoiceRecord) -> None:
     if record.status == InvoiceStatus.RESOLVED.value:
         return
 
-    po_record = session.scalar(
-        select(PurchaseOrderRecord).where(
-            PurchaseOrderRecord.org_id == record.org_id,
-            PurchaseOrderRecord.po_number == record.po_number,
-        )
-    )
-    deal_records = list(
-        session.scalars(
-            select(DealRecord).where(
-                DealRecord.org_id == record.org_id,
-                DealRecord.po_number == record.po_number,
+    # An invoice with no purchase order number has nothing to be matched
+    # against. Looking it up anyway would compile to `po_number IS NULL` and
+    # could pair the invoice with an unrelated row.
+    po_record = None
+    deal_records: list[DealRecord] = []
+    if record.po_number:
+        po_record = session.scalar(
+            select(PurchaseOrderRecord).where(
+                PurchaseOrderRecord.org_id == record.org_id,
+                PurchaseOrderRecord.po_number == record.po_number,
             )
         )
-    )
+        deal_records = list(
+            session.scalars(
+                select(DealRecord).where(
+                    DealRecord.org_id == record.org_id,
+                    DealRecord.po_number == record.po_number,
+                )
+            )
+        )
 
     was = record.status
     result = matching.match_invoice(
@@ -517,6 +537,25 @@ def rematch_for_po_numbers(session: Session, org_id: int, po_numbers: set[str]) 
     return [r.invoice_number for r in records]
 
 
+def rematch_by_invoice_number(
+    session: Session, org_id: int, invoice_numbers: list[str]
+) -> list[str]:
+    """Re-run matching for invoices named directly, PO or no PO."""
+    if not invoice_numbers:
+        return []
+    records = list(
+        session.scalars(
+            select(InvoiceRecord).where(
+                InvoiceRecord.org_id == org_id,
+                InvoiceRecord.invoice_number.in_(invoice_numbers),
+            )
+        )
+    )
+    for record in records:
+        recompute_match(session, record)
+    return [r.invoice_number for r in records]
+
+
 # ---------- the whole upload ----------
 
 def ingest_files(
@@ -535,6 +574,7 @@ def ingest_files(
 
     reports: list[FileReport] = []
     touched_pos: set[str] = set()
+    po_less: list[str] = []
 
     for filename, content in ordered:
         kind = kind_of(filename)
@@ -574,8 +614,14 @@ def ingest_files(
 
         if report.ok:
             touched_pos.update(report.po_numbers)
+            # An invoice naming no PO belongs to no PO, so re-matching by
+            # purchase order would skip it and leave it with no verdict at
+            # all. It still needs one: PO_NOT_FOUND is the verdict.
+            if report.kind == "invoice" and not report.po_numbers:
+                po_less.append(report.invoice_number)
 
     touched_invoices = rematch_for_po_numbers(session, org_id, touched_pos)
+    touched_invoices += rematch_by_invoice_number(session, org_id, po_less)
     session.commit()
 
     # Report the status each invoice ended up with

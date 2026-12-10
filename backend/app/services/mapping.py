@@ -16,6 +16,7 @@ from decimal import Decimal
 from app.models.audit_event import AuditEventRecord
 from app.models.deal import DealRecord
 from app.models.decision import DecisionRecord
+from app.models.document import DocumentRecord
 from app.models.invoice import InvoiceRecord
 from app.models.purchase_order import PurchaseOrderRecord
 from app.rules import matching
@@ -28,6 +29,7 @@ from app.schemas.api import (
     InvoiceLineOut,
     InvoiceSummary,
     PurchaseOrderOut,
+    SourceFileOut,
 )
 from app.schemas.common import DealType, InvoiceStatus, ReasonCode, SourceType
 from app.schemas.deal import Deal
@@ -83,6 +85,7 @@ def invoice_to_domain(rec: InvoiceRecord) -> Invoice:
         payment_terms=rec.payment_terms,
         source_file=rec.source_file,
         extraction_confidence=rec.extraction_confidence,
+        missing=rec.missing.split("\n") if rec.missing else [],
     )
 
 
@@ -114,7 +117,7 @@ class _SignoffView:
     in app.rules.matching.
     """
 
-    total_due: Decimal
+    total_due: Decimal | None
     extraction_confidence: float
 
 
@@ -233,6 +236,7 @@ def invoice_summary(rec: InvoiceRecord, has_decision: bool) -> InvoiceSummary:
         tax=rec.tax,
         total_due=rec.total_due,
         extraction_confidence=rec.extraction_confidence,
+        missing=rec.missing.split("\n") if rec.missing else [],
         status=InvoiceStatus(rec.status),
         reason_code=ReasonCode(rec.reason_code) if rec.reason_code else None,
         expected_amount=rec.expected_amount,
@@ -317,10 +321,56 @@ def build_breakdown(
     return steps
 
 
+def source_files(
+    rec: InvoiceRecord,
+    po_rec: PurchaseOrderRecord | None,
+    deal_recs: list[DealRecord],
+    documents: dict[str, DocumentRecord],
+) -> list[SourceFileOut]:
+    """The files behind the verdict, in the order a reviewer would open them.
+
+    A reviewer asked to trust "the supplier agreed to a $50 credit" should be
+    able to read the sentence in the transcript themselves. Quoting it is not
+    the same as showing it: a quote is our word for what the file says.
+
+    Names come from the records, which always have them; the document is
+    looked up by name and may be missing, which the caller reports rather
+    than hides.
+    """
+    wanted: list[tuple[str, str]] = []
+    if rec.source_file:
+        wanted.append(("invoice", rec.source_file))
+    if po_rec is not None and po_rec.source_file:
+        wanted.append(("purchase_order", po_rec.source_file))
+    for deal in deal_recs:
+        if deal.source_file:
+            wanted.append(("transcript", deal.source_file))
+
+    out: list[SourceFileOut] = []
+    seen: set[tuple[str, str]] = set()
+    for role, filename in wanted:
+        # One transcript often carries several deals; show the file once.
+        if (role, filename) in seen:
+            continue
+        seen.add((role, filename))
+        doc = documents.get(filename)
+        out.append(
+            SourceFileOut(
+                role=role,
+                filename=filename,
+                document_id=doc.id if doc else None,
+                content_type=doc.content_type if doc else None,
+                size_bytes=doc.size_bytes if doc else None,
+            )
+        )
+    return out
+
+
 def invoice_detail(
     rec: InvoiceRecord,
     po_rec: PurchaseOrderRecord | None,
     deal_recs: list[DealRecord],
+    documents: dict[str, DocumentRecord] | None = None,
 ) -> InvoiceDetail:
     po = po_to_domain(po_rec) if po_rec is not None else None
     deals = [deal_to_domain(d) for d in deal_recs]
@@ -344,4 +394,5 @@ def invoice_detail(
         decision=decision_out(rec.decision) if rec.decision is not None else None,
         allowed_action=matching.allowed_action(status),
         breakdown=build_breakdown(rec, po, deals),
+        sources=source_files(rec, po_rec, deal_recs, documents or {}),
     )

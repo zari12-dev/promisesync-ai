@@ -35,6 +35,9 @@ class PurchaseOrderRecord(Base):
     total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     status: Mapped[str] = mapped_column(String(30))
     created_date: Mapped[date] = mapped_column(Date)
+    # Which export this row came out of, so the review page can show the
+    # reviewer the file itself. Null for rows loaded before it was kept.
+    source_file: Mapped[str | None] = mapped_column(String(300), nullable=True)
     uploaded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

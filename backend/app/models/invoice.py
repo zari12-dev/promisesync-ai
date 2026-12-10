@@ -7,6 +7,7 @@ from sqlalchemy import (
     ForeignKey,
     Numeric,
     String,
+    Text,
     UniqueConstraint,
     func,
 )
@@ -30,16 +31,21 @@ class InvoiceRecord(Base):
     org_id: Mapped[int] = mapped_column(ForeignKey("organisations.id"), index=True)
     invoice_number: Mapped[str] = mapped_column(String(50), index=True)
     vendor: Mapped[str] = mapped_column(String(200))
-    po_number: Mapped[str] = mapped_column(String(50), index=True)
-    invoice_date: Mapped[date] = mapped_column(Date)
-    due_date: Mapped[date] = mapped_column(Date)
-    subtotal: Mapped[Decimal] = mapped_column(Numeric(12, 2))
-    tax: Mapped[Decimal] = mapped_column(Numeric(12, 2))
-    total_due: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    po_number: Mapped[str | None] = mapped_column(String(50), index=True, nullable=True)
+    # Nullable: a PDF that is a picture, or one laid out in a way the
+    # parser does not know, still has to reach a reviewer. What could
+    # not be read is listed in `missing` rather than invented.
+    invoice_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    subtotal: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    tax: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    total_due: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     payment_terms: Mapped[str | None] = mapped_column(String(100))
     source_file: Mapped[str] = mapped_column(String(300))
     file_hash: Mapped[str] = mapped_column(String(64))
     extraction_confidence: Mapped[float]
+    # Plain names for the fields that could not be read, newline separated.
+    missing: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Latest result of the matching rules
     status: Mapped[str] = mapped_column(String(30), index=True)

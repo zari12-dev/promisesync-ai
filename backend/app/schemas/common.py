@@ -21,6 +21,14 @@ class ReasonCode(str, Enum):
     LOW_CONFIDENCE = "LOW_CONFIDENCE"
     UNDERBILLED = "UNDERBILLED"
     AMBIGUOUS_DEAL = "AMBIGUOUS_DEAL"
+    # A supplier document whose total is below zero: a credit note, not a
+    # bill. It is a real document and belongs in the audit trail, but it
+    # is not something to approve for payment.
+    CREDIT_NOTE = "CREDIT_NOTE"
+    # Part of the invoice could not be read at all. No verdict is
+    # possible on figures that are not there, so a person types in
+    # what the PDF says.
+    INCOMPLETE_READ = "INCOMPLETE_READ"
 
 
 class DealType(str, Enum):
