@@ -20,7 +20,7 @@ from app.core.config import settings
 from app.core.security import hash_password, hash_token, new_session_token
 from app.models.email_token import RESET, VERIFY, EmailTokenRecord
 from app.models.user import UserRecord, UserSessionRecord
-from app.services.email import Message, send
+from app.services.email import Message, deliver
 
 RESET_TTL = timedelta(hours=1)
 VERIFY_TTL = timedelta(days=3)
@@ -123,7 +123,7 @@ def send_reset_link(session: Session, email: str) -> bool:
     token = _issue(session, user, RESET, RESET_TTL)
     hours = int(RESET_TTL.total_seconds() // 3600)
 
-    send(
+    deliver(
         Message(
             to=user.email,
             subject="Reset your PromiseSync password",
@@ -159,7 +159,7 @@ def send_verification_link(session: Session, user: UserRecord) -> None:
     token = _issue(session, user, VERIFY, VERIFY_TTL)
     days = VERIFY_TTL.days
 
-    send(
+    deliver(
         Message(
             to=user.email,
             subject="Confirm your email address",

@@ -27,7 +27,7 @@ from app.models.organisation import OrganisationRecord
 from app.models.user import UserRecord
 from app.schemas.audit import AuditEventType
 from app.services import auth
-from app.services.email import Message, send
+from app.services.email import Message, deliver
 
 logger = logging.getLogger("promisesync.access")
 
@@ -61,6 +61,53 @@ def _recent_from(session: Session, ip_address: str | None) -> int:
         )
         or 0
     )
+
+
+def _tell_the_admins(record: AccessRequestRecord) -> None:
+    """Let the reviewers know somebody is waiting.
+
+    Only on a new request. Somebody correcting their own details should not
+    ring the bell again, and a queue that cries wolf stops being read.
+
+    Nothing here can fail the form: `deliver` never raises, and the request
+    is already saved before this runs. A reviewer who gets no email still
+    finds the request on the page — the email is a convenience, never the
+    record.
+    """
+    admins = sorted(settings.admin_email_set)
+    if not admins:
+        logger.info("no ADMIN_EMAILS set, so nobody was told about the request")
+        return
+
+    body = (
+        f"{record.organisation_name} has asked for access to PromiseSync.\n\n"
+        f"  Name    : {record.full_name}\n"
+        f"  Company : {record.organisation_name}\n"
+        f"  Email   : {record.email}\n"
+    )
+    if record.note:
+        body += f"\nThey said:\n\n  {record.note}\n"
+    body += (
+        f"\nApprove or decline it here:\n\n  {_queue_link()}\n\n"
+        "Approving creates their organisation and emails them an invite code. "
+        "Nothing exists until you do.\n"
+    )
+
+    for admin in admins:
+        try:
+            deliver(
+                Message(
+                    to=admin,
+                    subject=f"Access request: {record.organisation_name}",
+                    body=body,
+                )
+            )
+        except Exception:  # noqa: BLE001 - see below
+            # `deliver` is written not to raise, so this should be dead code.
+            # It is here because the cost of being wrong is losing somebody's
+            # request to a notification about it, and no bug in the mail path
+            # is worth that.
+            logger.exception("could not tell %s about the request", admin)
 
 
 def submit(
@@ -108,6 +155,7 @@ def submit(
     session.add(record)
     session.flush()
     logger.info("access request from %s for %r", address, record.organisation_name)
+    _tell_the_admins(record)
     return record
 
 
@@ -136,11 +184,15 @@ def get(session: Session, request_id: int) -> AccessRequestRecord | None:
 
 def approve(
     session: Session, record: AccessRequestRecord, decided_by: UserRecord
-) -> OrganisationRecord:
+) -> tuple[OrganisationRecord, bool]:
     """Create their organisation and email them the code to join it.
 
     The organisation starts empty. Signing up with an invite code always works,
     so the requester becomes its first member and sets their own password.
+
+    Returns the organisation and whether the email actually went. A provider
+    having a bad minute must not undo an admitted company — the approval
+    stands and the reviewer is told to pass the code on by hand.
     """
     if not record.is_pending:
         raise ValueError("That request has already been decided.")
@@ -168,7 +220,7 @@ def approve(
     )
     session.flush()
 
-    send(
+    sent = deliver(
         Message(
             to=record.email,
             subject="Your PromiseSync access request was approved",
@@ -183,7 +235,13 @@ def approve(
             ),
         )
     )
-    return org
+    if not sent:
+        logger.error(
+            "%s was approved but the email did not go — the code must be "
+            "passed on by hand",
+            record.email,
+        )
+    return org, sent
 
 
 def decline(
@@ -205,5 +263,13 @@ def decline(
 
 
 def _signup_link() -> str:
+    return f"{_app_base()}/signup"
+
+
+def _queue_link() -> str:
+    return f"{_app_base()}/access-requests"
+
+
+def _app_base() -> str:
     base = settings.allowed_origins[0] if settings.allowed_origins else ""
-    return f"{base.rstrip('/')}/signup"
+    return base.rstrip("/")

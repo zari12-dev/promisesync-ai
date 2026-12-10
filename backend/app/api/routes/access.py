@@ -21,7 +21,6 @@ from app.schemas.access_request import (
     DeclineRequest,
 )
 from app.services import access_requests
-from app.services.email import is_really_sending
 
 router = APIRouter(prefix="/access-requests", tags=["access"])
 
@@ -111,14 +110,16 @@ def approve(
     if record is None:
         raise api_error(404, "NOT_FOUND", "No such request.")
     try:
-        org = access_requests.approve(session, record, user)
+        org, sent = access_requests.approve(session, record, user)
     except ValueError as exc:
         raise api_error(409, "ALREADY_DECIDED", str(exc))
     session.commit()
     return ApprovalOut(
         organisation_name=org.name,
         invite_code=org.invite_code,
-        email_sent=is_really_sending(),
+        # What actually happened, not what was configured to happen. A
+        # reviewer told "emailed" when it bounced would never follow up.
+        email_sent=sent,
     )
 
 
