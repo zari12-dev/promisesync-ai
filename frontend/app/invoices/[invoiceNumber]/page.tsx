@@ -21,6 +21,18 @@ import { Breakdown, DealCard } from "@/components/Evidence";
 import { DecisionForm } from "@/components/DecisionForm";
 import type { InvoiceDetail } from "@/lib/types";
 
+const SOURCE_LABEL: Record<string, string> = {
+  invoice: "Invoice",
+  purchase_order: "Purchase order",
+  transcript: "Call transcript",
+};
+
+const SOURCE_TONE: Record<string, string> = {
+  invoice: "pill-mute",
+  purchase_order: "pill-teal",
+  transcript: "pill-green",
+};
+
 export default function InvoiceDetailPage() {
   const params = useParams<{ invoiceNumber: string }>();
   const invoiceNumber = decodeURIComponent(
@@ -77,7 +89,8 @@ export default function InvoiceDetailPage() {
         </div>
 
         <p className="text-mute mt-3 max-w-[70ch]">
-          {invoice.vendor} · {invoice.po_number} · invoiced {day(invoice.invoice_date)}, due{" "}
+          {invoice.vendor} · {invoice.po_number ?? "no purchase order"} · invoiced{" "}
+          {day(invoice.invoice_date)}, due{" "}
           {day(invoice.due_date)}
           {invoice.payment_terms ? ` · ${invoice.payment_terms}` : ""}
         </p>
@@ -104,6 +117,28 @@ export default function InvoiceDetailPage() {
           </p>
         ) : null}
       </header>
+
+      {invoice.missing.length > 0 ? (
+        <section className="card mt-6 border-l-4 border-l-amber">
+          <h2 className="m-0 text-[15px] font-semibold text-amber">
+            {invoice.missing.length === 1
+              ? "One field could not be read from this PDF"
+              : `${invoice.missing.length} fields could not be read from this PDF`}
+          </h2>
+          <p className="mt-2 mb-3 text-[14px] text-mute max-w-[62ch]">
+            Nothing has been guessed to fill these in, and no verdict has been
+            reached on figures that are not there. Open the file under{" "}
+            <strong>Source documents</strong> below and type in what it says.
+          </p>
+          <ul className="list-none p-0 m-0 flex flex-wrap gap-2">
+            {invoice.missing.map((gap) => (
+              <li key={gap} className="pill pill-amber">
+                {gap}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <div className="mt-8">
         <SectionTitle>How the figures were reached</SectionTitle>
@@ -184,7 +219,9 @@ export default function InvoiceDetailPage() {
           ) : (
             <div className="card bg-amberbg">
               <p className="m-0 text-[15px]">
-                No purchase order on file for <strong>{invoice.po_number}</strong>.
+                {invoice.po_number
+                  ? `No purchase order on file for ${invoice.po_number}.`
+                  : "This invoice carries no purchase order number, so there is nothing to check it against."}
               </p>
               <p className="m-0 mt-2 text-[14px] text-mute">
                 Upload the ERP export that contains it, and this invoice will be re-checked
@@ -279,35 +316,49 @@ export default function InvoiceDetailPage() {
 
         <section>
           <SectionTitle>Source documents</SectionTitle>
-          {files.loading && !files.data ? (
-            <Loading />
-          ) : (files.data ?? []).length === 0 ? (
+          <p className="text-[14px] text-mute mt-0 mb-3">
+            The files behind this verdict. Open the transcript to read the
+            supplier&apos;s promise in their own words, rather than ours.
+          </p>
+
+          {invoice.sources.length === 0 ? (
             <Empty
               title="No file is held for this invoice."
               hint="Invoices uploaded before file storage was added were parsed and discarded."
             />
           ) : (
-            <ul className="list-none p-0 m-0 mb-8">
-              {(files.data ?? []).map((file) => (
+            <ul className="list-none p-0 m-0 mb-8 grid gap-2">
+              {invoice.sources.map((file) => (
                 <li
-                  key={file.id}
-                  className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3 border-b border-rule"
+                  key={`${file.role}-${file.filename}`}
+                  className="card flex flex-wrap items-center gap-x-3 gap-y-1.5"
                 >
-                  <a
-                    href={api.documentUrl(file.id)}
-                    target="_blank"
-                    rel="noopener"
-                    className="text-teal no-underline hover:underline break-all"
-                  >
-                    {file.filename}
-                  </a>
-                  <span className="text-[13px] text-mute nums ml-auto">
-                    {(file.size_bytes / 1024).toFixed(1)} kB
+                  <span className={`pill ${SOURCE_TONE[file.role] ?? "pill-mute"}`}>
+                    {SOURCE_LABEL[file.role] ?? file.role}
                   </span>
-                  <span className="text-[13px] text-mute basis-full">
-                    Uploaded {moment(file.uploaded_at)}
-                    {file.uploaded_by ? ` by ${file.uploaded_by}` : ""}
-                  </span>
+
+                  {file.document_id === null ? (
+                    <span className="break-all text-mute">{file.filename}</span>
+                  ) : (
+                    <a
+                      href={api.documentUrl(file.document_id)}
+                      target="_blank"
+                      rel="noopener"
+                      className="text-teal no-underline hover:underline break-all font-medium"
+                    >
+                      {file.filename}
+                    </a>
+                  )}
+
+                  {file.size_bytes !== null ? (
+                    <span className="text-[13px] text-mute nums ml-auto">
+                      {(file.size_bytes / 1024).toFixed(1)} kB
+                    </span>
+                  ) : (
+                    <span className="text-[13px] text-amber ml-auto">
+                      File not kept
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>
