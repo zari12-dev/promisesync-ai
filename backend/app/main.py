@@ -11,6 +11,8 @@ from app.api.routes import (
     documents,
     health,
     invoices,
+    meetings,
+    watchers,
     reference,
     stats,
     uploads,
@@ -83,5 +85,7 @@ app.include_router(connectors.router, prefix="/api")
 app.include_router(documents.router, prefix="/api")
 app.include_router(uploads.router, prefix="/api")
 app.include_router(invoices.router, prefix="/api")
+app.include_router(watchers.router, prefix="/api")
+app.include_router(meetings.router, prefix="/api")
 app.include_router(reference.router, prefix="/api")
 app.include_router(stats.router, prefix="/api")

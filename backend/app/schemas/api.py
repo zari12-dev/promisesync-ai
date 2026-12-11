@@ -10,7 +10,7 @@ JSON string, never a float.
 from datetime import date, datetime
 from decimal import Decimal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.common import DealType, InvoiceStatus, ReasonCode, SourceType
 from app.schemas.decision import DecisionAction
@@ -156,6 +156,9 @@ class InvoiceDetail(InvoiceSummary):
     allowed_action: DecisionAction | None = None
     breakdown: list[BreakdownStep] = []
     # The documents a reviewer can open to check the verdict themselves.
+    # How many call transcripts were read for this order. Zero deals with a
+    # call read means something different from zero deals with no call.
+    calls_read: int = 0
     sources: list[SourceFileOut] = []
 
 
@@ -226,3 +229,81 @@ class DocumentOut(BaseModel):
     po_number: str | None = None
     uploaded_at: datetime | None = None
     uploaded_by: str | None = None
+
+
+class BookMeetingRequest(BaseModel):
+    """When to hold the meeting. Both fields have sensible defaults."""
+
+    starts_at: datetime | None = Field(
+        default=None, description="When the meeting starts. Defaults to five minutes from now."
+    )
+    minutes: int = Field(default=30, ge=5, le=480)
+
+
+class MeetingOut(BaseModel):
+    """A booked meeting, and the link to send the supplier."""
+
+    po_number: str
+    provider: str
+    meeting_id: str
+    topic: str
+    join_url: str
+    starts_at: datetime
+    minutes: int
+
+    # What the platform agreed to, which is not always what was asked for.
+    auto_recording: str
+    recording_note: str | None = None
+
+
+class NewWatcherRequest(BaseModel):
+    """Which computer this credential is for."""
+
+    label: str = Field("", max_length=100, description="e.g. \"Reception laptop\"")
+
+
+class WatcherOut(BaseModel):
+    """A computer set up to send recordings in."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    label: str
+    created_at: datetime
+    # A watcher that has quietly stopped working looks exactly like a quiet
+    # month of meetings. This is what tells them apart.
+    last_used_at: datetime | None = None
+    revoked_at: datetime | None = None
+
+
+class WatcherSetUp(BaseModel):
+    """What the setup step needs. The token is shown once and never again."""
+
+    watcher: WatcherOut
+    token: str
+    buyer: str = Field("", description="Whose side the recordings are from")
+
+
+class MeetingOut(BaseModel):
+    """A call booked against an order, and the link the supplier is sent."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    po_number: str
+    provider: str
+    topic: str
+    # What the manager sends the supplier. They need no account to join.
+    join_url: str
+    starts_at: datetime
+    minutes: int
+    # What the platform agreed to, not what was asked for: a free account
+    # cannot record to the cloud, and says so only here.
+    auto_recording: str
+    created_at: datetime
+
+
+class NewMeetingRequest(BaseModel):
+    """When to hold the call. Both optional: the default is shortly from now."""
+
+    starts_at: datetime | None = None
+    minutes: int = Field(default=60, ge=10, le=480)
