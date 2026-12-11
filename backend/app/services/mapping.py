@@ -326,6 +326,7 @@ def source_files(
     po_rec: PurchaseOrderRecord | None,
     deal_recs: list[DealRecord],
     documents: dict[str, DocumentRecord],
+    calls_read: list[DocumentRecord] | None = None,
 ) -> list[SourceFileOut]:
     """The files behind the verdict, in the order a reviewer would open them.
 
@@ -345,7 +346,16 @@ def source_files(
     for deal in deal_recs:
         if deal.source_file:
             wanted.append(("transcript", deal.source_file))
+    # A call that promised nothing is still evidence, and the most easily
+    # misread kind: without it the page cannot say whether no deal means
+    # "nobody spoke to this supplier" or "we read the call and it contained
+    # no promise". Those are different findings, and only one of them is
+    # reassuring.
+    for doc in calls_read or []:
+        if doc.filename:
+            wanted.append(("transcript", doc.filename))
 
+    by_name = {d.filename: d for d in (calls_read or [])}
     out: list[SourceFileOut] = []
     seen: set[tuple[str, str]] = set()
     for role, filename in wanted:
@@ -353,7 +363,7 @@ def source_files(
         if (role, filename) in seen:
             continue
         seen.add((role, filename))
-        doc = documents.get(filename)
+        doc = documents.get(filename) or by_name.get(filename)
         out.append(
             SourceFileOut(
                 role=role,
@@ -371,6 +381,7 @@ def invoice_detail(
     po_rec: PurchaseOrderRecord | None,
     deal_recs: list[DealRecord],
     documents: dict[str, DocumentRecord] | None = None,
+    calls_read: list[DocumentRecord] | None = None,
 ) -> InvoiceDetail:
     po = po_to_domain(po_rec) if po_rec is not None else None
     deals = [deal_to_domain(d) for d in deal_recs]
@@ -394,5 +405,6 @@ def invoice_detail(
         decision=decision_out(rec.decision) if rec.decision is not None else None,
         allowed_action=matching.allowed_action(status),
         breakdown=build_breakdown(rec, po, deals),
-        sources=source_files(rec, po_rec, deal_recs, documents or {}),
+        calls_read=len(calls_read or []),
+        sources=source_files(rec, po_rec, deal_recs, documents or {}, calls_read),
     )

@@ -144,7 +144,22 @@ def get_invoice(
             )
         )
     }
-    return mapping.invoice_detail(record, po_record, deal_records, docs)
+
+    # Every call read for this order, whether or not it promised anything.
+    # A reviewer told "no deals" needs to know if that is because nobody
+    # spoke to the supplier or because the call was read and held nothing.
+    calls_read = list(
+        session.scalars(
+            select(DocumentRecord)
+            .where(
+                DocumentRecord.org_id == user.org_id,
+                DocumentRecord.kind == "transcript",
+                DocumentRecord.po_number == record.po_number,
+            )
+            .order_by(DocumentRecord.uploaded_at, DocumentRecord.id)
+        )
+    )
+    return mapping.invoice_detail(record, po_record, deal_records, docs, calls_read)
 
 
 @router.post("/{invoice_number}/decision", response_model=InvoiceDetail)
