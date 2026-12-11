@@ -12,7 +12,27 @@ NOTE = re.compile(
 )
 CUE_TIME = re.compile(r"^(\d{2}:\d{2}:\d{2}\.\d{3}) --> ")
 SPEAKER = re.compile(r"^(?P<speaker>[^:]+):\s*(?P<text>.+)$")
-PO_NUMBER = re.compile(r"(?<![A-Za-z0-9])PO-\d+")
+# How a purchase order gets named out loud.
+#
+# Nobody says "pee-oh-hyphen-one-oh-four" in a meeting, and no transcription
+# service writes a hyphen it did not hear. Zoom and Teams render the same
+# spoken words as "PO 104", "P.O. 104" or "purchase order 104", and a
+# pattern that only accepted "PO-104" matched none of them — so a real
+# meeting produced no purchase order, and every promise made in it was
+# dropped. The digits are what identify the order; the rest is spelling.
+PO_NUMBER = re.compile(
+    r"(?<![A-Za-z0-9])"
+    r"(?:p\.?\s*o\.?|purchase\s+order)"      # PO, P.O., P O, purchase order
+    r"(?:\s*(?:number|num|no\.?|is|was))?"     # "PO number 104", "the PO is 104"
+    r"[\s:#\-]*"
+    r"(\d{2,})",                                # the digits, which are the order
+    re.IGNORECASE,
+)
+
+
+def normalise_po(match: re.Match) -> str:
+    """One spelling for a purchase order, however it was said or written."""
+    return f"PO-{match.group(1)}"
 
 
 @dataclass
@@ -39,12 +59,25 @@ class Transcript:
         return not self.errors
 
 
+def squashed(text: str) -> str:
+    """Letters and digits only, lowercased.
+
+    Zoom takes the spaces out of a display name when it writes the recording
+    — "Zartaj Nadeem" is stored as "ZartajNadeem" — so matching the name as
+    the person typed it never succeeds and their lines come back as
+    "unknown". That is not a cosmetic problem: a deal counts only when the
+    buyer accepted, and a buyer whose own words are unattributed can never
+    accept one. Every promise made to them would be dropped in silence.
+    """
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
 def side_of(speaker: str, buyer: str, supplier: str) -> str:
     """Zoom says 'Buyer'/'Supplier'. Teams says 'Tom (Acme Sales)'."""
-    s = speaker.lower()
-    if s == "buyer" or buyer.lower() in s:
+    s = squashed(speaker)
+    if s == "buyer" or (buyer and squashed(buyer) in s):
         return "buyer"
-    if s == "supplier" or supplier.split()[0].lower() in s:
+    if s == "supplier" or (supplier.split() and squashed(supplier.split()[0]) in s):
         return "supplier"
     return "unknown"
 
@@ -103,5 +136,5 @@ def parse_transcript(content: bytes, source_file: str) -> Transcript:
 
     # PO number: said in the meeting, otherwise taken from the file name
     in_text = PO_NUMBER.search(text) or PO_NUMBER.search(source_file)
-    result.po_number = in_text.group(0) if in_text else None
+    result.po_number = normalise_po(in_text) if in_text else None
     return result
