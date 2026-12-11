@@ -17,11 +17,14 @@ import type {
   InvoiceStatus,
   InvoiceSummary,
   Connection,
+  Meeting,
   PurchaseOrder,
   SyncResult,
   StoredDocument,
   UploadResponse,
   User,
+  Watcher,
+  WatcherSetUp,
 } from "./types";
 
 export const API_URL = (
@@ -43,6 +46,26 @@ export class ApiError extends Error {
 const OFFLINE =
   "Cannot reach the backend. Start it with `uvicorn app.main:app --reload` in the backend folder.";
 
+/**
+ * Say what a JSON body is, because fetch will not.
+ *
+ * Given a string body and no Content-Type, the browser sends
+ * "text/plain;charset=UTF-8". FastAPI then refuses to read it as JSON and
+ * answers 422, with a validation message about a body that is in fact
+ * perfectly valid — so the bug reads as the server rejecting good data, and
+ * every call site has to remember to set the header itself. Two of them
+ * forgot, and the buttons they belong to simply did not work.
+ *
+ * FormData is left alone on purpose: the browser has to set its own
+ * multipart boundary, and overriding that breaks every upload.
+ */
+function withBodyType(init?: RequestInit): RequestInit | undefined {
+  if (!init?.body || typeof init.body !== "string") return init;
+  const headers = new Headers(init.headers);
+  if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  return { ...init, headers };
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
@@ -51,7 +74,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       // The session lives in an httpOnly cookie, so it must be sent explicitly:
       // the API is on a different origin to this page.
       credentials: "include",
-      ...init,
+      ...withBodyType(init),
     });
   } catch {
     throw new ApiError(OFFLINE, "BACKEND_UNREACHABLE", 0);
@@ -87,7 +110,7 @@ async function requestPage<T>(path: string, init?: RequestInit): Promise<Page<T>
     response = await fetch(`${API_URL}${path}`, {
       cache: "no-store",
       credentials: "include",
-      ...init,
+      ...withBodyType(init),
     });
   } catch {
     throw new ApiError(OFFLINE, "BACKEND_UNREACHABLE", 0);
@@ -257,6 +280,29 @@ export const api = {
     }),
 
   purchaseOrders: () => request<PurchaseOrder[]>("/api/purchase-orders"),
+
+  meetings: () => request<Meeting[]>("/api/purchase-orders/meetings"),
+
+  meeting: (poNumber: string) =>
+    request<Meeting>(`/api/purchase-orders/${encodeURIComponent(poNumber)}/meeting`),
+
+  bookMeeting: (poNumber: string) =>
+    request<Meeting>(`/api/purchase-orders/${encodeURIComponent(poNumber)}/meeting`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
+
+  watchers: () => request<Watcher[]>("/api/watchers"),
+
+  setUpWatcher: (label: string) =>
+    request<WatcherSetUp>("/api/watchers", {
+      method: "POST",
+      body: JSON.stringify({ label }),
+    }),
+
+  stopWatcher: (id: number) =>
+    request<void>(`/api/watchers/${id}`, { method: "DELETE" }),
 
   deals: (poNumber?: string) => request<Deal[]>(`/api/deals${query({ po_number: poNumber })}`),
 

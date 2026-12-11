@@ -26,27 +26,15 @@ const INVOICES: Row[] = [
     state: "building",
     body: "Reads purchase orders and bills so the figures being checked are the ones already in your books.",
   },
-  {
-    name: "Oracle NetSuite",
-    kind: "Purchase orders and invoices",
-    state: "building",
-    body: "Connects with an integration record created inside your own NetSuite account, so your data never passes through a shared app.",
-    note: "Needs no approval from us or from Oracle — you create the credentials.",
-  },
 ];
 
 const CALLS: Row[] = [
   {
     name: "Zoom",
     kind: "Call transcripts",
-    state: "building",
-    body: "Pulls transcripts of supplier calls so a credit agreed out loud is not lost.",
-  },
-  {
-    name: "Microsoft Teams",
-    kind: "Call transcripts",
-    state: "building",
-    body: "Authorised once by your Microsoft administrator, because reading a meeting transcript is not a permission an individual can grant.",
+    state: "live",
+    body: "Books a recorded call for each purchase order and names it after that order, so the recording can be traced back to the invoice it belongs to.",
+    note: "Works on a free Zoom plan: the call records to the host's own computer, and the recording never leaves it until you send it.",
   },
   {
     name: "Google Meet",
@@ -59,7 +47,7 @@ const CALLS: Row[] = [
 const FORMATS = [
   "Invoice PDFs",
   "Purchase order CSV exports",
-  "Zoom, Teams and Meet transcripts (.vtt)",
+  "Zoom, Teams and Meet transcripts (.vtt), however they were produced",
   "Plain-text and email threads",
 ];
 

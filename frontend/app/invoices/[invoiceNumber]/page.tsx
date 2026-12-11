@@ -233,14 +233,25 @@ export default function InvoiceDetailPage() {
             </div>
           )}
 
+
           <div className="mt-8">
             <SectionTitle>
               Deals found on calls{invoice.deals.length > 0 ? ` · ${invoice.deals.length}` : ""}
             </SectionTitle>
             {invoice.deals.length === 0 ? (
               <Empty
-                title="No deals were found for this purchase order."
-                hint="Only what a supplier said word for word in a Teams or Zoom transcript counts."
+                title={
+                  invoice.calls_read > 0
+                    ? `${invoice.calls_read} call${
+                        invoice.calls_read === 1 ? "" : "s"
+                      } read for this order, and no promise was made.`
+                    : "No call has been read for this purchase order."
+                }
+                hint={
+                  invoice.calls_read > 0
+                    ? "The transcript is below. Read it yourself rather than taking our word for it."
+                    : "Nothing has been checked against a conversation. Only what a supplier said word for word in a Teams or Zoom transcript counts."
+                }
               />
             ) : (
               <ul className="list-none p-0 m-0">

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { api } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
 import { absMoney, day, money } from "@/lib/format";
-import { headline, REASON_LABEL, STATUS, rowClass } from "@/lib/status";
+import { REASON_LABEL, STATUS, rowClass } from "@/lib/status";
 import {
   Confidence,
   Empty,
@@ -61,14 +61,13 @@ export default function DashboardPage() {
     <>
       <header>
         <h1 className="text-[clamp(26px,3.4vw,38px)]">
-          {empty
-            ? "Nothing to review yet"
-            : headline(s.overbilled, s.pending_review, absMoney(s.overbilled_amount))}
+          Every invoice, checked against what was agreed
         </h1>
-        <p className="text-mute mt-2 text-[15px]">
-          {empty
-            ? "Upload orders, transcripts and invoices to begin."
-            : `${s.total_invoices} invoices checked against ${s.purchase_orders} orders and ${s.deals} deals from calls.`}
+        <p className="text-mute mt-2 text-[15px] max-w-[62ch]">
+          PromiseSync AI reads each supplier invoice against its purchase order and
+          against what the supplier promised on the call, word for word. Anything
+          billed above either one is held back for a person to decide, and every
+          decision is written down and cannot be edited afterwards.
         </p>
 
         <div className="mt-7">

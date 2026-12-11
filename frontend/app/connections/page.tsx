@@ -135,14 +135,27 @@ function ConnectionCard({
           <dd className="m-0 nums">{connection.company_id ?? "—"}</dd>
           <dt className="text-mute">Connected</dt>
           <dd className="m-0 nums">{moment(connection.connected_at)}</dd>
-          <dt className="text-mute">Last sync</dt>
-          <dd className="m-0 nums">
-            {connection.last_sync_at ? moment(connection.last_sync_at) : "Never"}
-          </dd>
-          <dt className="text-mute">
-            {connection.capability === "transcripts" ? "Read last sync" : "Orders last sync"}
-          </dt>
-          <dd className="m-0 nums">{connection.purchase_orders_synced}</dd>
+          {connection.can_sync ? (
+            <>
+              <dt className="text-mute">Last sync</dt>
+              <dd className="m-0 nums">
+                {connection.last_sync_at ? moment(connection.last_sync_at) : "Never"}
+              </dd>
+              <dt className="text-mute">
+                {connection.capability === "transcripts"
+                  ? "Read last sync"
+                  : "Orders last sync"}
+              </dt>
+              <dd className="m-0 nums">{connection.purchase_orders_synced}</dd>
+            </>
+          ) : (
+            <>
+              <dt className="text-mute">Calls booked</dt>
+              <dd className="m-0 nums">
+                Each purchase order gets its own link on the Orders page.
+              </dd>
+            </>
+          )}
         </dl>
       ) : null}
 
@@ -184,19 +197,21 @@ function ConnectionCard({
       <div className="flex flex-wrap gap-2.5 mt-5">
         {connected ? (
           <>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy !== null}
-              onClick={() =>
-                run("sync", async () => {
-                  setResult(await api.syncConnector(connection.provider));
-                  onChanged();
-                })
-              }
-            >
-              {busy === "sync" ? "Syncing…" : "Sync now"}
-            </button>
+            {connection.can_sync ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy !== null}
+                onClick={() =>
+                  run("sync", async () => {
+                    setResult(await api.syncConnector(connection.provider));
+                    onChanged();
+                  })
+                }
+              >
+                {busy === "sync" ? "Syncing…" : "Sync now"}
+              </button>
+            ) : null}
             <button
               type="button"
               className="btn"
@@ -266,7 +281,7 @@ function ConnectionsBody() {
 
       {justConnected ? (
         <p className="card bg-greenbg mt-6 text-[15px]">
-          Connected. Use <strong>Sync now</strong> to bring your purchase orders in.
+          Connected.
         </p>
       ) : null}
 

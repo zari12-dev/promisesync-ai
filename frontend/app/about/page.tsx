@@ -79,9 +79,9 @@ export default function AboutPage() {
           <p className="m-0 text-[15px] leading-relaxed">
             PromiseSync is early and invite-only. The checking engine, the
             audit trail and the review queue are built and working. The
-            connectors to QuickBooks, NetSuite, Zoom, Teams and Meet are
-            written and are being taken through each provider&apos;s approval
-            process — until then, everything runs on files you upload.
+            connectors to QuickBooks, Zoom and Google Meet are written and are
+            being taken through each provider&apos;s approval process — until
+            then, everything runs on files you upload.
           </p>
           <p className="m-0 mt-3 text-[15px] leading-relaxed">
             We are looking for a small number of finance teams who handle

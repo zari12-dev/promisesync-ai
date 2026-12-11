@@ -19,7 +19,7 @@ const STEPS = [
   {
     n: "1",
     title: "Connect or upload",
-    body: "QuickBooks, Zoom, Teams and Meet — or upload by hand.",
+    body: "QuickBooks, Zoom and Google Meet, recordings from your own computer — or upload by hand.",
   },
   {
     n: "2",
@@ -63,7 +63,7 @@ const FEATURES = [
 const INCLUDED = [
   "Every invoice checked against its purchase order",
   "Promises read from call transcripts and email",
-  "QuickBooks, Zoom, Teams and Google Meet connected",
+  "QuickBooks, Zoom and Google Meet connected",
   "Append-only audit trail, exportable as proof",
   "Human review queue with recorded decisions",
 ];

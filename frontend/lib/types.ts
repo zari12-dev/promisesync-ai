@@ -33,7 +33,8 @@ export type AuditEventType =
   | "MATCH_COMPUTED"
   | "DECISION_RECORDED"
   | "STATUS_CHANGED"
-  | "AUDIT_PROOF_GENERATED";
+  | "AUDIT_PROOF_GENERATED"
+  | "MEETING_BOOKED";
 
 export interface User {
   id: number;
@@ -65,6 +66,19 @@ export interface PurchaseOrder {
   status: string;
   created_date: string;
   uploaded_at: string | null;
+}
+
+/** A call booked against an order, and the link the supplier is sent. */
+export interface Meeting {
+  po_number: string;
+  provider: string;
+  topic: string;
+  join_url: string;
+  starts_at: string;
+  minutes: number;
+  /** What the platform agreed to, which on a free plan is not what we asked. */
+  auto_recording: string;
+  created_at: string;
 }
 
 export interface Deal {
@@ -149,6 +163,8 @@ export interface InvoiceDetail extends InvoiceSummary {
   decision: Decision | null;
   allowed_action: DecisionAction | null;
   breakdown: BreakdownStep[];
+  /** Call transcripts read for this order, deal or no deal. */
+  calls_read: number;
   sources: SourceFile[];
 }
 
@@ -231,6 +247,8 @@ export interface Connection {
   /** Whether a pair is stored. The secret itself is never returned. */
   has_credentials: boolean;
   /** Providers whose URLs contain the customer's own account ask for it first. */
+  /** False where asking the provider for new data cannot succeed. */
+  can_sync: boolean;
   needs_account_id: boolean;
   account_id_label: string;
   account_id_help: string;
@@ -284,4 +302,21 @@ export interface Approval {
   organisation_name: string;
   invite_code: string;
   email_sent: boolean;
+}
+
+export interface Watcher {
+  id: number;
+  label: string;
+  created_at: string;
+  /** When a recording last came in. Null means it has never sent anything —
+   *  which is how a watcher that was never finished being set up looks. */
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
+export interface WatcherSetUp {
+  watcher: Watcher;
+  /** Shown once. It is not stored anywhere it can be read back. */
+  token: string;
+  buyer: string;
 }

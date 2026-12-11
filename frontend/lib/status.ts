@@ -144,6 +144,7 @@ export const EVENT: Record<AuditEventType, { label: string; tone: Tone }> = {
   DECISION_RECORDED: { label: "Decision recorded", tone: "green" },
   STATUS_CHANGED: { label: "Status changed", tone: "amber" },
   AUDIT_PROOF_GENERATED: { label: "Audit proof", tone: "mute" },
+  MEETING_BOOKED: { label: "Call booked", tone: "teal" },
 };
 
 export function eventInfo(type: string): { label: string; tone: Tone } {
