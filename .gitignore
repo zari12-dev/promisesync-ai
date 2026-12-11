@@ -27,3 +27,10 @@ Thumbs.db
 # Claude Code's local settings for this machine: approved permissions and
 # the dev-server launch config. Personal to each developer, not the project.
 .claude/
+
+# Meeting recordings: never copied into the repo, and never committed by accident
+*.m4a
+*.mp4
+agent/output/
+agent/queue/
+agent/state.json

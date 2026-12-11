@@ -216,15 +216,14 @@ own.
 
 ## Meetings and calls
 
-Zoom, Microsoft Teams and Google Meet can be connected so transcripts arrive by
-themselves. A fetched transcript is turned into the same shape an uploaded `.vtt`
-produces, then handed to the deal extractor and matching rules already in use — a
+Microsoft Teams and Google Meet can be connected so transcripts arrive by
+themselves. Zoom is deliberately not among them: see below. A fetched
+transcript is turned into the same shape an uploaded `.vtt` produces, then handed to the deal extractor and matching rules already in use — a
 promise means the same thing however it reached us. The transcript itself is kept as
 evidence, and re-syncing the same meeting adds nothing.
 
 | Platform | App registration | Hard requirement |
 | --- | --- | --- |
-| **Zoom** | marketplace.zoom.us → Develop → Build App → General App | Pro plan or above, cloud recording **and** audio transcription on |
 | **Google Meet** | Google Cloud project with the Meet API enabled, plus an OAuth client | Workspace plan that includes transcripts |
 | **Microsoft Teams** | Azure app registration | See below — this one is different |
 
@@ -274,6 +273,163 @@ about who holds the keys.
 Approving never sets a password. It hands over an invite code, and the person
 chooses their own — which is also why nothing breaks when `ALLOW_OPEN_SIGNUP` is
 false, since joining by code always works.
+
+## A meeting with no paid plan
+
+Zoom, Meet and Teams each write a transcript only on a paid plan: Zoom wants Pro
+or above for cloud recording, Google Meet wants Business Standard or above, and
+Teams wants a work or school account. A free account gets live captions, which
+are not saved.
+
+**This is why there is no Zoom connector.** On a free plan the recording never
+reaches Zoom's cloud, so there is nothing there for a connector to fetch —
+connecting would have bought only meeting titles and times. The words are on the
+computer that sat in the meeting, which is where the watcher below reads them
+from, on any plan and at no cost. Zoom's transcript *format* is still read, and
+so are recordings from a Zoom folder; it is the OAuth connection that is gone.
+
+The words spoken in the meeting are the same words either way, and the computer
+sitting in the meeting already hears them. So there is a second route that costs
+nothing and sends nothing anywhere:
+
+    .venv\Scripts\python.exe scripts\meeting_to_vtt.py "<Zoom's Audio Record folder>" ^
+        --po PO-104 --buyer "Purchasing" --supplier "Northwind Office Supply"
+
+It reads the recording with ffmpeg, transcribes it with a speech model running on
+this machine, and writes the WEBVTT that `parse_transcript` already reads. Upload
+that file and nothing downstream can tell which route it came by — same parser,
+same extractor, same rules, same audit line.
+
+Two things it depends on, both of which matter:
+
+**One audio file per person.** In Zoom: Settings → Recording → "Record a separate
+audio file for each participant". A deal counts only when the supplier was firm
+*and* the buyer accepted, so the transcript has to say which of them spoke. Speech
+models do not know, and guessing would decide a deal. One file per person is the
+answer, and the person's name is in the file name already. Given a single mixed
+recording the script still runs, and says plainly that it will probably find no
+deal.
+
+**Telling people they are being recorded.** Recording somebody without saying so
+is illegal in much of the world, and a transcript obtained that way is worthless
+as the evidence this tool exists to keep. Say it at the top of the call.
+
+The speech model runner is deliberately not in `requirements.txt`: it is several
+hundred megabytes of machine learning runtime that the deployed API would carry
+and never use. Install it where you need it:
+
+    .venv\Scripts\python.exe -m pip install faster-whisper
+
+## Recordings that send themselves in
+
+A manager will not open a terminal after every call, and a tool that needs
+them to does not get used — which here means an invoice goes unchecked. So
+setting a computer up is one visit to one page, and after that nothing.
+
+On the **Recording** page, name the computer that hosts the meetings and
+press Set up. The page gives one command to run on that machine:
+
+    .venv\Scripts\python.exe scripts\install_watcher.py --token psw_... --api https://...
+
+That installs the watcher to start at logon with no window, and it is the
+last anybody has to think about it. `--status` says whether it is running and
+when it last sent something; `--remove` stops it and forgets the credential.
+
+### Why the watcher has a credential of its own
+
+It runs unattended, so it cannot be asked for a password, and storing one on
+a desktop machine would hand over the whole account to whoever read the file.
+A signed-in session is no better: it expires after a fortnight, and it would
+expire *quietly*, so recordings would simply stop arriving and the first sign
+of it would be an invoice nobody could check.
+
+So the watcher gets a credential that never expires on a timer and opens
+exactly one door — handing a transcript in. It cannot read an invoice, a
+decision or a supplier. That narrowness is the only reason it is reasonable
+to leave the thing in a file on somebody's desktop, and it is why `uploader`
+in `app/api/deps.py` is deliberately not `current_user` with a token bolted
+on. Only a hash is stored, so the code is shown once; losing it costs a new
+set-up and nothing else.
+
+A computer can be switched off from the same page, which refuses anything it
+sends afterwards without touching the person's own sign-in.
+
+### Four decisions in the watcher
+
+Each one is a way this could have failed quietly instead of loudly.
+
+**It knows when a recording is finished, two ways.** Two readings that agree
+catch a meeting that ends while it is running. "Nothing written here for a
+while" catches one that was already finished before it ever looked — every
+past meeting on the first run, and every meeting held while the computer was
+off. With only the first rule, the first sighting of a folder could do
+nothing but write down its size, so a single pass could never achieve
+anything at all.
+
+**It does not guess the order.** A folder whose name carries no order number
+is reported and left alone. The number is there because the call was booked
+from the order, and a recording filed against the wrong order would apply
+somebody else's discount to an invoice.
+
+**It ties each person to a side.** A recording gives names — "Tom Hale" —
+while the transcript header names the supplier as a company. Nothing links
+the two, so every supplier line read as "unknown" and no deal was ever found,
+with a transcript that looked perfectly fine. Whoever is not us is therefore
+labelled "Tom Hale (Acme Wholesale Supply)", as the platforms' own exports
+do it.
+
+**It believes the report, not the status code.** A 200 from the upload means
+the file was read, not that it was kept. Treating the code as success would
+mark the recording done and never look again, so a transcript the parser
+refused would vanish silently. A recording is written down as handled only
+once the server says it kept it.
+
+### When the recording mixed everybody together
+
+Zoom can write one file per person, and when it does there is nothing to work
+out: the file names say who is who. A meeting recorded on a phone, or one
+where that setting was never switched on, arrives as a single file with
+everybody in it — and a promise needs to know who offered and who accepted.
+
+The voices are separated on this computer (`app/parsers/diarise.py`), with
+two small ONNX models and no PyTorch, no account and no API. Then one
+question has to be answered: which of them is us.
+
+**Getting that backwards is the worst thing this code can do.** The buyer
+would be read as offering the discount and the supplier as accepting it — a
+deal that never happened, pointing the wrong way, quoted from a real
+meeting. Nobody reviewing it would see anything odd. So it is answered from
+a remembered voice or not at all:
+
+* **Our own voice is learned, not asked for.** When a per-participant
+  recording comes in, the file named after us is already a clean sample. So
+  it is kept while passing through, and mixed recordings start working on
+  their own afterwards. Nobody reads a sentence into a microphone.
+* **A match must be clear, and it must win clearly.** A speaker who merely
+  sounds a bit like us is not us; and if two speakers both look like us,
+  neither is chosen. A near-tie is the one case a threshold alone gets
+  wrong, and there it would invert the deal half the time.
+* **Unmatched means unnamed.** The speakers become "Speaker 1" and
+  "Speaker 2", the header names nobody, both sides read as unknown, and no
+  deal is extracted. The words are still kept, because losing a real promise
+  because nobody could be named would be its own kind of failure.
+* **Only our own voiceprint is stored.** Keeping suppliers' would mean
+  holding biometric data about people who never agreed to it, to answer a
+  question that needs exactly one voice.
+
+The models go in `~/.promisesync/models`. Without them, one file per person
+still works and a mixed recording is reported rather than guessed at.
+
+### What it needs
+
+One audio file per person — in Zoom, Settings → Recording → "Record a
+separate audio file for each participant". A promise counts only when the
+supplier was firm and the buyer accepted, so a single mixed recording cannot
+produce one at all.
+
+And everybody knowing they are being recorded. A transcript taken without
+saying so is not evidence in the sense this tool means it, whatever the law
+where you are.
 
 ## Logs, and finding one request again
 
