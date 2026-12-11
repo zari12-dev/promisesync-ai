@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, File, UploadFile
 from sqlalchemy.orm import Session
 
-from app.api.deps import current_user
+from app.api.deps import uploader
 from app.api.errors import ERROR_RESPONSES, api_error
 from app.core.config import settings
 from app.core.database import get_session
@@ -15,7 +15,6 @@ router = APIRouter(
     prefix="/uploads",
     tags=["uploads"],
     responses=ERROR_RESPONSES,
-    dependencies=[Depends(current_user)],
 )
 
 
@@ -23,7 +22,7 @@ router = APIRouter(
 async def upload_documents(
     files: list[UploadFile] = File(..., description=".csv, .pdf, .vtt or .eml files"),
     session: Session = Depends(get_session),
-    user: UserRecord = Depends(current_user),
+    user: UserRecord = Depends(uploader),
 ) -> UploadResponse:
     """Read every uploaded file through its parser, save it, then re-match.
 

@@ -24,7 +24,12 @@ import re
 from datetime import datetime
 
 from app.connectors.base import FetchedTranscript
-from app.parsers.transcript import Transcript, TranscriptLine
+from app.parsers.transcript import (
+    PO_NUMBER,
+    Transcript,
+    TranscriptLine,
+    normalise_po,
+)
 from app.schemas.common import SourceType
 
 # Zoom writes 00:00:08.500, Teams writes 0:00:08.500, some tools omit the hour
@@ -32,7 +37,6 @@ CUE_TIME = re.compile(r"^(?:\d{1,3}:)?\d{1,2}:\d{2}[.,]\d{1,3}\s*-->")
 # Teams writes the speaker as a voice span; Zoom puts it before a colon
 VOICE_SPAN = re.compile(r"^<v\s+([^>]+)>(.*?)(?:</v>)?$", re.IGNORECASE)
 SPEAKER_COLON = re.compile(r"^(?P<speaker>[^:]{1,80}):\s*(?P<text>.+)$")
-PO_NUMBER = re.compile(r"(?<![A-Za-z0-9])PO-\d+")
 
 NOISE = {"WEBVTT", ""}
 
@@ -129,7 +133,7 @@ def build(
     # The PO is normally said in the meeting; the title is the fallback
     spoken_text = "\n".join(line.text for line in result.lines)
     found = PO_NUMBER.search(spoken_text) or PO_NUMBER.search(fetched.title or "")
-    result.po_number = found.group(0) if found else None
+    result.po_number = normalise_po(found) if found else None
 
     if result.po_number is None:
         result.errors.append(
