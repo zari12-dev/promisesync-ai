@@ -14,7 +14,7 @@ import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import select
 
-from app.connectors import netsuite, quickbooks
+from app.connectors import quickbooks
 from app.connectors.base import ConnectorError
 from app.core import crypto
 from app.core.config import settings
@@ -384,36 +384,29 @@ def test_the_connections_list_needs_a_session(anon_client):
 def test_the_connections_list_shows_what_this_build_supports(client):
     body = {c["provider"]: c for c in client.get("/api/connectors").json()}
 
-    assert set(body) == {"quickbooks", "netsuite", "zoom", "google_meet", "teams"}
+    assert set(body) == {"quickbooks", "google_meet", "zoom"}
 
     # Two kinds of provider: one brings orders in, the other brings promises in
     assert body["quickbooks"]["capability"] == "purchase_orders"
-    assert body["netsuite"]["capability"] == "purchase_orders"
-    for provider in ("zoom", "google_meet", "teams"):
+    # Zoom is listed as a transcript provider even though a free plan never
+    # yields one: what the connection is really for is booking the meeting, so
+    # that the recording's folder carries the order number. A sync that finds
+    # nothing is a plan matter, not a fault.
+    for provider in ("google_meet", "zoom"):
         assert body[provider]["capability"] == "transcripts"
 
     for entry in body.values():
         assert entry["status"] == "disconnected"
 
-    # No credentials in .env during tests, and the UI is told so plainly...
-    for provider in ("quickbooks", "zoom", "google_meet", "teams"):
+    # No credentials in .env during tests, and the UI is told so plainly
+    for provider in ("quickbooks", "google_meet", "zoom"):
         assert body[provider]["configured"] is False
 
-    # ...except NetSuite, where the customer brings their own integration, so
-    # the server never has anything to configure
-    assert body["netsuite"]["configured"] is True
-    assert body["netsuite"]["needs_own_credentials"] is True
-
-    # QuickBooks has one authorisation URL; NetSuite's and Teams' need an account
-    assert body["quickbooks"]["needs_account_id"] is False
-    assert body["zoom"]["needs_account_id"] is False
-    assert body["netsuite"]["needs_account_id"] is True
-    assert body["teams"]["needs_account_id"] is True
-    assert "account ID" in body["netsuite"]["account_id_label"]
-
-    # Teams cannot redirect anyone: a transcript needs an application permission
-    assert body["teams"]["auth_style"] == "client_credentials"
-    assert body["zoom"]["auth_style"] == "redirect"
+    # None of the three asks for an account of its own: each one redirects the
+    # person to the provider, who already knows which account they are in.
+    for provider in ("quickbooks", "google_meet", "zoom"):
+        assert body[provider]["needs_account_id"] is False
+        assert body[provider]["auth_style"] == "redirect"
 
 
 def test_authorize_explains_itself_when_no_app_is_configured(client):
@@ -451,312 +444,63 @@ def test_one_organisation_cannot_see_anothers_connection(client, other_client, s
     assert theirs["company_id"] is None
 
 
-# ---------- NetSuite ----------
+# ---------- a button that cannot work is worse than no button ----------
 
-NETSUITE_ROWS = [
-    {
-        "po_number": "PO-7781",
-        "created_date": "2026-11-14",
-        "status": "Pending Receipt",
-        "total_amount": "3150.00",
-        "vendor": "Harbour Steel",
-        "quantity": "105",
-        "unit_price": "30.00",
-        "item": "Steel plate 4mm",
-        "line_number": "1",
-    },
-    {   # a second line of the same order: the first line is the one kept
-        "po_number": "PO-7781",
-        "created_date": "2026-11-14",
-        "status": "Pending Receipt",
-        "total_amount": "3150.00",
-        "vendor": "Harbour Steel",
-        "quantity": "2",
-        "unit_price": "75.00",
-        "item": "Delivery",
-        "line_number": "2",
-    },
-]
+def test_zoom_offers_no_sync_because_it_could_never_succeed(client):
+    body = {c["provider"]: c for c in client.get("/api/connectors").json()}
+
+    assert body["zoom"]["can_sync"] is False
+    # The two that really do fetch something keep theirs
+    assert body["quickbooks"]["can_sync"] is True
+    assert body["google_meet"]["can_sync"] is True
 
 
-@pytest.fixture
-def netsuite_configured(monkeypatch):
-    monkeypatch.setattr(settings, "netsuite_client_id", "ns-client")
-    monkeypatch.setattr(settings, "netsuite_client_secret", "ns-secret")
-    monkeypatch.setattr(settings, "encryption_key", Fernet.generate_key().decode())
-    crypto.reset_cache()
-    yield
-    crypto.reset_cache()
+def test_asking_zoom_to_sync_is_refused_before_it_can_do_harm(client):
+    """Hiding the button is not the protection; this is.
+
+    A plain POST to this path is what marked a working Zoom connection
+    broken and left the manager unable to book a meeting — the one thing a
+    free plan can do. A stale page or a retry would do it again.
+    """
+    answer = client.post("/api/connectors/zoom/sync")
+
+    assert answer.status_code == 409
+    body = answer.json()
+    assert body["code"] == "NOTHING_TO_SYNC"
+    assert "stay on the computer that made them" in body["detail"]
 
 
-def fake_netsuite(
-    *, rows: list[dict] | None = None, status: int = 200, seen: list[httpx.Request] | None = None
-) -> httpx.Client:
-    batch = NETSUITE_ROWS if rows is None else rows
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if seen is not None:
-            seen.append(request)
-        if request.url.path.endswith("/oauth2/v1/token"):
-            return httpx.Response(
-                200,
-                json={
-                    "access_token": "ns-access",
-                    "refresh_token": "ns-refresh",
-                    "expires_in": 3600,
-                },
-            )
-        if request.url.path.endswith("/suiteql"):
-            if status != 200:
-                return httpx.Response(status, json={})
-            return httpx.Response(200, json={"items": batch, "hasMore": False, "count": len(batch)})
-        return httpx.Response(404)
-
-    return httpx.Client(transport=httpx.MockTransport(handler))
-
-
-@pytest.mark.parametrize(
-    "given, expected",
-    [("1234567", "1234567"), ("1234567_SB1", "1234567-sb1"), (" 1234567_sb2 ", "1234567-sb2")],
-)
-def test_the_account_id_is_turned_into_a_host_name(given, expected):
-    """NetSuite writes it with an underscore; the host name needs a hyphen."""
-    assert netsuite.host_account(given) == expected
-
-
-@pytest.mark.parametrize("bad", ["", "   ", "not a real one!"])
-def test_a_bad_account_id_is_refused(bad):
-    with pytest.raises(ConnectorError):
-        netsuite.host_account(bad)
-
-
-def test_netsuite_urls_are_account_specific():
-    assert "1234567-sb1.app.netsuite.com" in netsuite.authorize_endpoint("1234567_SB1")
-    assert "1234567-sb1.suitetalk.api.netsuite.com" in netsuite.suiteql_endpoint("1234567_SB1")
-
-
-def test_netsuite_cannot_be_authorised_without_an_account_id(
-    session, org_user, netsuite_configured
+def test_an_old_sync_error_is_not_shown_for_a_connector_that_cannot_sync(
+    client, session, configured
 ):
-    org, user = org_user
+    """Taking the button away must not leave an error nobody can clear.
 
-    with pytest.raises(ConnectorError, match="account ID is required"):
-        connectors.start_authorisation(session, org.id, user.id, "netsuite")
+    The free-plan Zoom connection carries a sync error from before it was
+    known that syncing could never work. With no Sync button left, nothing
+    can ever replace it, so a perfectly healthy connection would read as
+    broken for good — on the very page somebody checks when they think
+    something is wrong.
+    """
+    from app.models.connection import ConnectionRecord
 
-
-def test_the_netsuite_authorize_url_points_at_that_account(
-    session, org_user, netsuite_configured
-):
-    org, user = org_user
-
-    url = connectors.start_authorisation(session, org.id, user.id, "netsuite", "1234567_SB1")
-
-    assert url.startswith("https://1234567-sb1.app.netsuite.com/")
-    assert "scope=rest_webservices" in url
-    state = session.scalar(select(OAuthStateRecord))
-    assert state.account_id == "1234567_SB1"
-
-
-def test_netsuite_lines_fold_into_one_purchase_order_each():
-    orders = netsuite.rows_to_purchase_orders(NETSUITE_ROWS)
-
-    assert len(orders) == 1
-    order = orders[0]
-    assert order.po_number == "PO-7781"
-    assert order.vendor == "Harbour Steel"
-    assert order.item == "Steel plate 4mm"   # the first line
-    assert order.quantity == 105
-    assert order.unit_price == Decimal("30.00")
-    assert order.total_amount == Decimal("3150.00")  # the order's own total
-
-
-def test_a_netsuite_row_with_no_number_is_skipped():
-    assert netsuite.rows_to_purchase_orders([{**NETSUITE_ROWS[0], "po_number": ""}]) == []
-
-
-def test_a_full_netsuite_connect_and_sync(session, org_user, netsuite_configured):
-    org, user = org_user
-    url = connectors.start_authorisation(session, org.id, user.id, "netsuite", "1234567_SB1")
-    state = url.split("state=")[1].split("&")[0]
-
-    connection = connectors.complete_authorisation(
-        session,
-        state=state,
-        provider="netsuite",
-        code="ns-code",
-        external_id="",
-        client=fake_netsuite(),
-    )
-    session.commit()
-
-    # With no id in the redirect, the account from the handshake is what is kept
-    assert connection.external_id == "1234567_SB1"
-    assert crypto.decrypt(connection.refresh_token) == "ns-refresh"
-
-    result = connectors.sync_purchase_orders(session, connection, fake_netsuite())
-
-    assert result["saved"] == ["PO-7781"]
-    saved = session.scalar(
-        select(PurchaseOrderRecord).where(PurchaseOrderRecord.po_number == "PO-7781")
-    )
-    assert saved.org_id == org.id
-    assert saved.total_amount == Decimal("3150.00")
-
-
-def test_suiteql_is_asked_for_with_the_header_netsuite_requires(
-    session, org_user, netsuite_configured
-):
-    """Without Prefer: transient NetSuite refuses the query outright."""
-    org, user = org_user
-    url = connectors.start_authorisation(session, org.id, user.id, "netsuite", "1234567")
-    state = url.split("state=")[1].split("&")[0]
-    connection = connectors.complete_authorisation(
-        session, state=state, provider="netsuite", code="c", external_id="",
-        client=fake_netsuite(),
-    )
-
-    seen: list[httpx.Request] = []
-    connectors.sync_purchase_orders(session, connection, fake_netsuite(seen=seen))
-
-    query = next(r for r in seen if r.url.path.endswith("/suiteql"))
-    assert query.headers["Prefer"] == "transient"
-    assert query.headers["Authorization"] == "Bearer ns-access"
-
-
-def test_a_role_without_permission_says_so(session, org_user, netsuite_configured):
-    org, user = org_user
-    url = connectors.start_authorisation(session, org.id, user.id, "netsuite", "1234567")
-    state = url.split("state=")[1].split("&")[0]
-    connection = connectors.complete_authorisation(
-        session, state=state, provider="netsuite", code="c", external_id="",
-        client=fake_netsuite(),
-    )
-
-    with pytest.raises(ConnectorError, match="permission"):
-        connectors.sync_purchase_orders(session, connection, fake_netsuite(status=403))
-
-
-def test_netsuite_authorize_over_http_needs_an_account_id(client):
-    """The API refuses rather than building a nonsense URL."""
-    response = client.post("/api/connectors/netsuite/authorize", json={"account_id": ""})
-
-    assert response.status_code == 400
-    assert response.json()["code"] == "CONNECTOR_UNAVAILABLE"
-
-
-# ---------- a customer's own NetSuite integration ----------
-
-CUSTOMER = {"client_id": "their-integration-id", "client_secret": "their-integration-secret"}
-
-
-def test_netsuite_asks_the_customer_for_their_own_credentials(client):
-    """Unlike the others, a NetSuite integration lives in the customer's account."""
-    entry = next(c for c in client.get("/api/connectors").json() if c["provider"] == "netsuite")
-
-    assert entry["needs_own_credentials"] is True
-    assert entry["has_credentials"] is False
-    assert "Manage Integrations" in entry["credentials_help"]
-    # Never a server-side blocker: the customer brings the pair
-    assert entry["configured"] is True
-
-    others = {
-        c["provider"]: c
-        for c in client.get("/api/connectors").json()
-        if c["provider"] != "netsuite"
-    }
-    assert all(c["needs_own_credentials"] is False for c in others.values())
-
-
-def test_the_secret_is_never_returned_by_the_api(client, session, configured):
-    client.post(
-        "/api/connectors/netsuite/authorize",
-        json={"account_id": "1234567_SB1", **CUSTOMER},
-    )
-
-    entry = next(c for c in client.get("/api/connectors").json() if c["provider"] == "netsuite")
-
-    assert entry["has_credentials"] is True
-    assert "client_secret" not in entry
-    assert CUSTOMER["client_secret"] not in json.dumps(entry)
-
-
-def test_the_customers_pair_is_stored_encrypted(session, org_user, configured):
-    org, user = org_user
-
-    connectors.start_authorisation(
-        session, org.id, user.id, "netsuite", "1234567_SB1", **CUSTOMER
-    )
-    session.commit()
-
-    record = session.scalar(
-        select(ConnectionRecord).where(ConnectionRecord.provider == "netsuite")
-    )
-    assert record.client_secret != CUSTOMER["client_secret"]
-    pair = connectors.credentials_of(record)
-    assert pair.client_id == CUSTOMER["client_id"]
-    assert pair.client_secret == CUSTOMER["client_secret"]
-
-
-def test_the_authorize_url_uses_the_customers_client_id(session, org_user, configured):
-    org, user = org_user
-
-    url = connectors.start_authorisation(
-        session, org.id, user.id, "netsuite", "1234567_SB1", **CUSTOMER
-    )
-
-    assert f"client_id={CUSTOMER['client_id']}" in url
-    assert url.startswith("https://1234567-sb1.app.netsuite.com/")
-
-
-def test_two_customers_use_their_own_integrations(session, new_session, configured):
-    """The whole point: one company's NetSuite keys never serve another's."""
-    from app.services.auth import create_organisation, create_user
-
-    first = create_organisation(session, "First Co")
-    second = create_organisation(session, "Second Co")
-    u1 = create_user(session, first.id, "a@first.example", "A", "a-good-password")
-    u2 = create_user(session, second.id, "b@second.example", "B", "a-good-password")
-    session.commit()
-
-    url1 = connectors.start_authorisation(
-        session, first.id, u1.id, "netsuite", "111_SB1", "first-id", "first-secret"
-    )
-    url2 = connectors.start_authorisation(
-        session, second.id, u2.id, "netsuite", "222_SB1", "second-id", "second-secret"
-    )
-    session.commit()
-
-    assert "client_id=first-id" in url1 and "111-sb1" in url1
-    assert "client_id=second-id" in url2 and "222-sb1" in url2
-
-    pairs = {
-        c.org_id: connectors.credentials_of(c).client_secret
-        for c in session.scalars(
-            select(ConnectionRecord).where(ConnectionRecord.provider == "netsuite")
+    org_id = client.get("/api/auth/me").json()["organisation_id"]
+    session.add(
+        ConnectionRecord(
+            org_id=org_id,
+            provider="zoom",
+            status="connected",
+            # Both halves of a stale sync result, not just the error: a date
+            # saying "last synced Tuesday" is its own quiet lie about a
+            # connection that cannot sync at all.
+            last_sync_at=datetime(2026, 12, 11, 9, 52, tzinfo=timezone.utc),
+            last_sync_error="Zoom will not list cloud recordings: missing scope.",
         )
-    }
-    assert pairs == {first.id: "first-secret", second.id: "second-secret"}
-
-
-def test_netsuite_without_any_credentials_says_what_is_needed(session, org_user):
-    org, user = org_user
-
-    with pytest.raises(ConnectorError, match="integration record created inside your own"):
-        connectors.start_authorisation(session, org.id, user.id, "netsuite", "1234567")
-
-
-def test_disconnecting_forgets_the_customers_credentials(session, org_user, configured):
-    org, user = org_user
-    connectors.start_authorisation(
-        session, org.id, user.id, "netsuite", "1234567_SB1", **CUSTOMER
     )
     session.commit()
 
-    record = session.scalar(
-        select(ConnectionRecord).where(ConnectionRecord.provider == "netsuite")
-    )
-    connectors.disconnect(session, record)
-    session.commit()
+    zoom = next(c for c in client.get("/api/connectors").json() if c["provider"] == "zoom")
 
-    assert record.client_id is None
-    assert record.client_secret is None
+    assert zoom["status"] == "connected"
+    assert zoom["can_sync"] is False
+    assert zoom["last_sync_error"] is None
+    assert zoom["last_sync_at"] is None

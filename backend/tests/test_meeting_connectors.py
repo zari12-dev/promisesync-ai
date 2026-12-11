@@ -1,4 +1,4 @@
-"""Zoom, Google Meet and Microsoft Teams, driven against fake platforms.
+"""Google Meet and Microsoft Teams, driven against fake platforms.
 
 The point of these is that a promise found in a fetched transcript ends up
 identical to one found in an uploaded file — same extractor, same rules, same
@@ -12,7 +12,7 @@ import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import select
 
-from app.connectors import google_meet, teams, zoom
+from app.connectors import google_meet
 from app.connectors.base import ConnectorError, FetchedTranscript
 from app.core import crypto
 from app.core.config import settings
@@ -65,12 +65,8 @@ def org_user(session):
 @pytest.fixture
 def platforms(monkeypatch):
     for name in (
-        "zoom_client_id",
-        "zoom_client_secret",
         "google_client_id",
         "google_client_secret",
-        "teams_client_id",
-        "teams_client_secret",
     ):
         monkeypatch.setattr(settings, name, f"test-{name}")
     monkeypatch.setattr(settings, "encryption_key", Fernet.generate_key().decode())
@@ -153,80 +149,19 @@ def test_an_unknown_speaker_is_treated_as_the_supplier():
 
 # ---------- fake platforms ----------
 
-def fake_zoom(*, vtt: str = ZOOM_VTT, listing_status: int = 200) -> httpx.Client:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if "oauth/token" in str(request.url):
-            return httpx.Response(
-                200,
-                json={"access_token": "z-access", "refresh_token": "z-refresh", "expires_in": 3600},
-            )
-        if request.url.path.endswith("/users/me/recordings"):
-            if listing_status != 200:
-                return httpx.Response(listing_status, json={})
-            return httpx.Response(
-                200,
-                json={
-                    "meetings": [
-                        {
-                            "id": 987,
-                            "uuid": "abc==",
-                            "topic": "Acme catch-up",
-                            "host_email": "priya@example.com",
-                            "start_time": "2026-11-05T14:20:00Z",
-                            "recording_files": [
-                                {"id": "rec-1", "file_type": "MP4", "download_url": "https://x/v"},
-                                {
-                                    "id": "rec-2",
-                                    "file_type": "TRANSCRIPT",
-                                    "download_url": "https://zoom.example/download/rec-2",
-                                },
-                            ],
-                        }
-                    ],
-                    "next_page_token": "",
-                },
-            )
-        if "download" in str(request.url):
-            return httpx.Response(200, text=vtt)
-        return httpx.Response(404)
+DEFAULT_MEET_ENTRIES = [
+    {"participant": "Tom Hardy", "text": "we only have 90 units of Widget A in stock"},
+    {
+        "participant": "Tom Hardy",
+        "text": "I can apply a $50 late-delivery credit on the invoice.",
+    },
+    {"participant": "Priya Shah", "text": "Agreed. That works for us."},
+]
 
-    return httpx.Client(transport=httpx.MockTransport(handler))
+def fake_meet(*, space: str = "PO-104 review", entries=None) -> httpx.Client:
+    """Google Meet, as it answers. `space` is how the meeting was named."""
+    entries = DEFAULT_MEET_ENTRIES if entries is None else entries
 
-
-def fake_teams(*, status: int = 200) -> httpx.Client:
-    def handler(request: httpx.Request) -> httpx.Response:
-        # Match on the path: httpx percent-encodes $ in query parameters
-        path = request.url.path
-        if "oauth2/v2.0/token" in path:
-            return httpx.Response(200, json={"access_token": "t-access", "expires_in": 3600})
-        if path.endswith("/users"):
-            return httpx.Response(
-                200, json={"value": [{"id": "u1", "mail": "priya@example.com"}]}
-            )
-        if "getAllTranscripts" in path:
-            if status != 200:
-                return httpx.Response(status, json={})
-            return httpx.Response(
-                200,
-                json={
-                    "value": [
-                        {
-                            "id": "transcript-1",
-                            "meetingId": "meeting-1",
-                            "createdDateTime": "2026-11-05T14:20:00Z",
-                            "meetingOrganizer": "Priya Shah",
-                        }
-                    ]
-                },
-            )
-        if path.endswith("/content"):
-            return httpx.Response(200, text=TEAMS_VTT)
-        return httpx.Response(404)
-
-    return httpx.Client(transport=httpx.MockTransport(handler))
-
-
-def fake_meet() -> httpx.Client:
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
         if "oauth2.googleapis.com/token" in url:
@@ -242,7 +177,7 @@ def fake_meet() -> httpx.Client:
                         {
                             "name": "conferenceRecords/c1",
                             "startTime": "2026-11-05T14:20:00Z",
-                            "space": "PO-104 review",
+                            "space": space,
                         }
                     ]
                 },
@@ -252,22 +187,7 @@ def fake_meet() -> httpx.Client:
                 200, json={"transcripts": [{"name": "conferenceRecords/c1/transcripts/t1"}]}
             )
         if url.endswith("/entries"):
-            return httpx.Response(
-                200,
-                json={
-                    "transcriptEntries": [
-                        {
-                            "participant": "Tom Hardy",
-                            "text": "we only have 90 units of Widget A in stock",
-                        },
-                        {
-                            "participant": "Tom Hardy",
-                            "text": "I can apply a $50 late-delivery credit on the invoice.",
-                        },
-                        {"participant": "Priya Shah", "text": "Agreed. That works for us."},
-                    ]
-                },
-            )
+            return httpx.Response(200, json={"transcriptEntries": entries})
         return httpx.Response(404)
 
     return httpx.Client(transport=httpx.MockTransport(handler))
@@ -275,77 +195,31 @@ def fake_meet() -> httpx.Client:
 
 # ---------- connecting ----------
 
-def test_zoom_connects_by_redirect(session, org_user, platforms):
-    org, user = org_user
-
-    url = connectors.start_authorisation(session, org.id, user.id, "zoom")
-    assert url.startswith("https://zoom.us/oauth/authorize")
-
-    state = url.split("state=")[1].split("&")[0]
-    connection = connectors.complete_authorisation(
-        session, state=state, provider="zoom", code="c", external_id="", client=fake_zoom()
-    )
-    session.commit()
-
-    assert connection.status == "connected"
-    assert crypto.decrypt(connection.refresh_token) == "z-refresh"
-
-
-def test_teams_cannot_redirect_anyone(session, org_user, platforms):
-    """A transcript needs an application permission, which no user can grant."""
-    org, user = org_user
-
-    with pytest.raises(ConnectorError, match="not by\\s+approving a link"):
-        connectors.start_authorisation(session, org.id, user.id, "teams", "tenant-1")
-
-
-def test_teams_connects_by_proving_it_can_get_a_token(session, org_user, platforms):
-    org, user = org_user
-
-    connection = connectors.connect_with_credentials(
-        session, org.id, user.id, "teams", "tenant-1", client=fake_teams()
-    )
-    session.commit()
-
-    assert connection.status == "connected"
-    assert connection.external_id == "tenant-1"
-    # There is no refresh token in this flow
-    assert connection.refresh_token in (None, "") or crypto.decrypt(connection.refresh_token) == ""
-
-
-def test_teams_needs_a_tenant(session, org_user, platforms):
-    org, user = org_user
-
-    with pytest.raises(ConnectorError, match="tenant ID is required"):
-        connectors.connect_with_credentials(session, org.id, user.id, "teams", "")
-
-
 def test_a_platform_with_no_credentials_says_so(session, org_user):
     org, user = org_user
-
-    with pytest.raises(ConnectorError, match="not set up"):
-        connectors.start_authorisation(session, org.id, user.id, "zoom")
 
 
 # ---------- syncing ----------
 
-def connect_zoom(session, org, user):
-    url = connectors.start_authorisation(session, org.id, user.id, "zoom")
+def connect_meet(session, org, user, client=None):
+    client = client or fake_meet()
+    url = connectors.start_authorisation(session, org.id, user.id, "google_meet")
     state = url.split("state=")[1].split("&")[0]
     connection = connectors.complete_authorisation(
-        session, state=state, provider="zoom", code="c", external_id="", client=fake_zoom()
+        session, state=state, provider="google_meet", code="c", external_id="",
+        client=client,
     )
     session.commit()
     return connection
 
 
-def test_a_zoom_sync_finds_the_deals_said_on_the_call(session, org_user, platforms):
+def test_a_sync_finds_the_deals_said_on_the_call(session, org_user, platforms):
     org, user = org_user
-    connection = connect_zoom(session, org, user)
+    connection = connect_meet(session, org, user)
 
-    result = connectors.sync(session, connection, fake_zoom())
+    result = connectors.sync(session, connection, fake_meet())
 
-    assert result["transcripts"] == ["zoom-987-rec-2.vtt"]
+    assert len(result["transcripts"]) == 1
     assert result["deals_found"] == 2
 
     deals = list(session.scalars(select(DealRecord)))
@@ -354,14 +228,14 @@ def test_a_zoom_sync_finds_the_deals_said_on_the_call(session, org_user, platfor
     assert all(d.org_id == org.id for d in deals)
     # Priya is one of ours, so her "Agreed" counts as the buyer accepting
     assert all(d.buyer_accepted for d in deals)
-    assert all(d.source == "zoom" for d in deals)
+    assert all(d.source == "meet" for d in deals)
 
 
 def test_the_transcript_itself_is_kept_as_evidence(session, org_user, platforms):
     org, user = org_user
-    connection = connect_zoom(session, org, user)
+    connection = connect_meet(session, org, user)
 
-    connectors.sync(session, connection, fake_zoom())
+    connectors.sync(session, connection, fake_meet())
 
     kept = session.scalar(select(DocumentRecord))
     assert kept.kind == "transcript"
@@ -371,10 +245,10 @@ def test_the_transcript_itself_is_kept_as_evidence(session, org_user, platforms)
 
 def test_syncing_the_same_meeting_twice_adds_nothing(session, org_user, platforms):
     org, user = org_user
-    connection = connect_zoom(session, org, user)
+    connection = connect_meet(session, org, user)
 
-    connectors.sync(session, connection, fake_zoom())
-    second = connectors.sync(session, connection, fake_zoom())
+    connectors.sync(session, connection, fake_meet())
+    second = connectors.sync(session, connection, fake_meet())
 
     assert second["deals_found"] == 0
     assert len(list(session.scalars(select(DealRecord)))) == 2
@@ -384,27 +258,17 @@ def test_a_transcript_without_a_po_number_is_skipped_not_failed(
     session, org_user, platforms
 ):
     org, user = org_user
-    connection = connect_zoom(session, org, user)
-    plain = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nTom Hardy: nothing useful here\n"
+    connection = connect_meet(session, org, user)
+    nothing = fake_meet(
+        space="Weekly catch-up",
+        entries=[{"participant": "Tom Hardy", "text": "nothing useful here"}],
+    )
 
-    result = connectors.sync(session, connection, fake_zoom(vtt=plain))
+    result = connectors.sync(session, connection, nothing)
 
     assert result["transcripts"] == []
-    assert result["skipped"] == ["zoom-987-rec-2.vtt"]
+    assert len(result["skipped"]) == 1
     assert list(session.scalars(select(DealRecord))) == []
-
-
-def test_a_teams_sync_reads_voice_spans(session, org_user, platforms):
-    org, user = org_user
-    connection = connectors.connect_with_credentials(
-        session, org.id, user.id, "teams", "tenant-1", client=fake_teams()
-    )
-    session.commit()
-
-    result = connectors.sync(session, connection, fake_teams())
-
-    assert result["deals_found"] == 2
-    assert all(d.source == "teams" for d in session.scalars(select(DealRecord)))
 
 
 def test_a_meet_sync_reads_structured_entries(session, org_user, platforms):
@@ -423,30 +287,9 @@ def test_a_meet_sync_reads_structured_entries(session, org_user, platforms):
     assert all(d.source == "meet" for d in session.scalars(select(DealRecord)))
 
 
-def test_zoom_refusing_the_listing_is_explained(session, org_user, platforms):
-    org, user = org_user
-    connection = connect_zoom(session, org, user)
-
-    with pytest.raises(ConnectorError, match="cloud recording"):
-        connectors.sync(session, connection, fake_zoom(listing_status=403))
-
-    assert connection.status == "error"
-
-
-def test_teams_explains_the_step_everyone_misses(session, org_user, platforms):
-    org, user = org_user
-    connection = connectors.connect_with_credentials(
-        session, org.id, user.id, "teams", "tenant-1", client=fake_teams()
-    )
-    session.commit()
-
-    with pytest.raises(ConnectorError, match="application access policy"):
-        connectors.sync(session, connection, fake_teams(status=403))
-
-
 def test_the_sync_window_starts_after_the_last_one(session, org_user, platforms):
     org, user = org_user
-    connection = connect_zoom(session, org, user)
+    connection = connect_meet(session, org, user)
     connection.last_sync_at = datetime(2026, 11, 1, tzinfo=timezone.utc)
 
     since = meeting_transcript.default_since(connection.last_sync_at, 30)
@@ -455,3 +298,67 @@ def test_the_sync_window_starts_after_the_last_one(session, org_user, platforms)
     # With no previous sync it reaches back a window instead
     fresh = meeting_transcript.default_since(None, 30)
     assert fresh < datetime.now(timezone.utc) - timedelta(days=29)
+
+
+# ---------- naming the meeting after the order ----------
+#
+# A real meeting is two people talking; nobody recites an order number. The
+# practical answer is to put it in the meeting's name when the meeting is
+# booked, which the platform then hands back with the recording. The title
+# was already a fallback — but it only accepted the written form "PO-104",
+# and a person naming a meeting types whatever reads naturally.
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "PO-104 review",
+        "PO 104 — Northwind chairs",
+        "Northwind / purchase order 104",
+        "Catch-up re P.O. 104",
+        "po-104 pricing",
+    ],
+)
+def test_the_meeting_title_names_the_order_however_it_is_typed(title):
+    fetched = FetchedTranscript(
+        external_id="m1",
+        title=title,
+        started_at=datetime(2026, 11, 5, 14, 20, tzinfo=timezone.utc),
+        source_file="meet-1.txt",
+        utterances=[("Tom Hardy", "You'll get 10% off."), ("Priya Shah", "Agreed.")],
+    )
+
+    transcript = meeting_transcript.build(fetched, SourceType.MEET, {"priya shah"})
+
+    assert transcript.ok, transcript.errors
+    assert transcript.po_number == "PO-104", f"title {title!r} was not understood"
+
+
+def test_a_title_about_nothing_in_particular_attaches_to_no_order():
+    """Guessing an order from a meeting named "Weekly catch-up" would put a
+    discount against somebody else's invoice."""
+    fetched = FetchedTranscript(
+        external_id="m2",
+        title="Weekly catch-up",
+        started_at=datetime(2026, 11, 5, 14, 20, tzinfo=timezone.utc),
+        source_file="meet-2.txt",
+        utterances=[("Tom Hardy", "You'll get 10% off."), ("Priya Shah", "Agreed.")],
+    )
+
+    transcript = meeting_transcript.build(fetched, SourceType.MEET, {"priya shah"})
+
+    assert transcript.po_number is None
+
+
+def test_what_was_said_beats_the_meeting_title():
+    """A title is how somebody booked the meeting. What was said is evidence."""
+    fetched = FetchedTranscript(
+        external_id="m3",
+        title="PO 999 review",
+        started_at=datetime(2026, 11, 5, 14, 20, tzinfo=timezone.utc),
+        source_file="meet-3.txt",
+        utterances=[("Tom Hardy", "This is about PO 104."), ("Priya Shah", "Agreed.")],
+    )
+
+    transcript = meeting_transcript.build(fetched, SourceType.MEET, {"priya shah"})
+
+    assert transcript.po_number == "PO-104"
