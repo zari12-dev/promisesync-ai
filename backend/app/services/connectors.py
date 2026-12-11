@@ -13,7 +13,7 @@ import httpx
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.connectors import google_meet, netsuite, quickbooks, teams, zoom
+from app.connectors import google_meet, quickbooks, zoom
 from app.connectors.base import (
     CLIENT_CREDENTIALS,
     Credentials,
@@ -21,6 +21,7 @@ from app.connectors.base import (
     PURCHASE_ORDERS,
     TRANSCRIPTS,
     ConnectorError,
+    NotOnThisPlan,
     TokenSet,
 )
 from app.core.config import settings
@@ -31,10 +32,8 @@ from app.services.ingest import log_event, rematch_for_po_numbers, upsert_purcha
 
 PROVIDERS = {
     quickbooks.PROVIDER: quickbooks,
-    netsuite.PROVIDER: netsuite,
-    zoom.PROVIDER: zoom,
     google_meet.PROVIDER: google_meet,
-    teams.PROVIDER: teams,
+    zoom.PROVIDER: zoom,
 }
 
 
@@ -84,15 +83,10 @@ def is_configured(provider: str) -> bool:
     """Whether this deployment has credentials for the provider."""
     if provider == quickbooks.PROVIDER:
         return settings.quickbooks_configured
-    if provider == netsuite.PROVIDER:
-        # The customer brings their own, so this is never a server-side blocker
-        return True
-    if provider == zoom.PROVIDER:
-        return settings.zoom_configured
     if provider == google_meet.PROVIDER:
         return settings.google_configured
-    if provider == teams.PROVIDER:
-        return settings.teams_configured
+    if provider == zoom.PROVIDER:
+        return settings.zoom_configured
     return False
 
 
@@ -414,6 +408,12 @@ def sync_transcripts(
         return transcript_service.sync_transcripts(
             session, connection, module, token, client
         )
+    except NotOnThisPlan as limit:
+        # The account is sound and the token works. Writing "error" here
+        # would take away booking, which is the one thing that does work.
+        connection.last_sync_error = str(limit)
+        session.commit()
+        raise
     except ConnectorError as error:
         connection.status = "error"
         connection.last_sync_error = str(error)
@@ -430,6 +430,12 @@ def sync_purchase_orders(
     try:
         token = usable_access_token(session, connection, client)
         orders = module.fetch_purchase_orders(token, connection.external_id or "", client)
+    except NotOnThisPlan as limit:
+        # The account is sound and the token works. Writing "error" here
+        # would take away booking, which is the one thing that does work.
+        connection.last_sync_error = str(limit)
+        session.commit()
+        raise
     except ConnectorError as error:
         connection.status = "error"
         connection.last_sync_error = str(error)

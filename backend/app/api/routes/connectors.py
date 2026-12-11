@@ -23,6 +23,12 @@ router = APIRouter(prefix="/connectors", tags=["connectors"], responses=ERROR_RE
 
 def as_connection_out(provider: str, record=None) -> ConnectionOut:
     module = connectors.provider_module(provider)
+    can_sync = getattr(module, "CAN_SYNC", True)
+    # A provider that cannot sync has no current sync result, only an old one
+    # from before it was known that syncing could never work — and with the
+    # button gone there is now no way left to clear it. Reporting it would
+    # leave a healthy connection reading as broken forever.
+    syncing = record is not None and can_sync
     return ConnectionOut(
         provider=provider,
         display_name=module.DISPLAY_NAME,
@@ -34,12 +40,13 @@ def as_connection_out(provider: str, record=None) -> ConnectionOut:
         credentials_help=getattr(module, "CREDENTIALS_HELP", ""),
         has_credentials=bool(record.client_id) if record else False,
         auth_style=connectors.auth_style(provider),
+        can_sync=can_sync,
         needs_account_id=getattr(module, "NEEDS_ACCOUNT_ID", False),
         account_id_label=getattr(module, "ACCOUNT_ID_LABEL", ""),
         account_id_help=getattr(module, "ACCOUNT_ID_HELP", ""),
         connected_at=record.connected_at if record else None,
-        last_sync_at=record.last_sync_at if record else None,
-        last_sync_error=record.last_sync_error if record else None,
+        last_sync_at=record.last_sync_at if syncing else None,
+        last_sync_error=record.last_sync_error if syncing else None,
         purchase_orders_synced=record.purchase_orders_synced if record else 0,
     )
 
@@ -146,6 +153,19 @@ def sync(
     user: UserRecord = Depends(current_user),
 ) -> SyncResult:
     """Pull purchase orders in now, and re-check the invoices they affect."""
+    module = connectors.provider_module(provider)
+    if not getattr(module, "CAN_SYNC", True):
+        # Hiding the button is not enough. The request that broke a working
+        # Zoom connection and left it unable to book a meeting was a plain
+        # POST to this path, and anything that reaches it — a stale page, a
+        # retry, a script — would do the same again.
+        raise api_error(
+            409,
+            "NOTHING_TO_SYNC",
+            f"{module.DISPLAY_NAME} has nothing to pull in. "
+            "Recordings stay on the computer that made them.",
+        )
+
     connection = connectors.get_connection(session, user.org_id, provider)
     if connection is None or connection.status == "disconnected":
         raise api_error(409, "NOT_CONNECTED", "Connect that system first.")

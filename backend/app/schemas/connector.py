@@ -27,6 +27,9 @@ class ConnectionOut(BaseModel):
     # never returned by this API.
     has_credentials: bool = False
     # Providers whose URLs contain the customer's own account ask for it first
+    # False where asking the provider for new data cannot succeed, so the UI
+    # offers no button for it
+    can_sync: bool = True
     needs_account_id: bool = False
     account_id_label: str = ""
     account_id_help: str = ""
