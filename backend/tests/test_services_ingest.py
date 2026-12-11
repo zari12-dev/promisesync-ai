@@ -126,14 +126,18 @@ def test_the_same_transcript_twice_saves_no_second_copy(session, org):
     assert count(session, DealRecord) == 2
 
 
-def test_the_zoom_call_deal_is_saved_but_hedged_and_unaccepted(session, org):
+def test_the_zoom_call_deal_is_saved_but_hedged_and_only_softly_accepted(session, org):
     save_deals(session, org.id, read_fixture(ZOOM), ZOOM)
 
     deal = session.scalar(select(DealRecord))
     assert deal.deal_type == "percent_discount"
     assert deal.po_number == "PO-120"
     assert deal.supplier_firm is False  # "probably... let me check with finance"
-    assert deal.buyer_accepted is False
+    # "Sounds good. Please send the confirmation by email." approves of the
+    # idea without committing to it, so it counts as a yes and costs enough
+    # confidence that the deal still goes to a person.
+    assert deal.buyer_accepted is True
+    assert deal.confidence < 0.90
 
 
 def test_a_file_that_is_not_webvtt_is_rejected(session, org):

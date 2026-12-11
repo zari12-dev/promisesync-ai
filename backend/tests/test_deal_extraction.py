@@ -56,8 +56,15 @@ def test_delta_probably_discount_is_found_but_not_applicable():
     assert deal.percent == Decimal("3")
     assert deal.po_number == "PO-120"
     assert not deal.supplier_firm
-    assert not deal.buyer_accepted
-    assert deal.confidence < 0.9
+    # "Sounds good. Please send the confirmation by email." is a yes, but a
+    # soft one: it approves of the idea without committing to it. Reading it
+    # as nothing at all was the older behaviour and lost half the real calls;
+    # reading it as full agreement would settle an invoice on a pleasantry.
+    # So it is an acceptance that costs confidence, and the deal still has to
+    # go to a person.
+    assert deal.buyer_accepted
+    assert deal.buyer_quote.startswith("Sounds good")
+    assert deal.confidence == 0.75
     assert not deal_is_applicable(deal)
 
 
