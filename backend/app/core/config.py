@@ -79,24 +79,19 @@ class Settings(BaseSettings):
     quickbooks_redirect_uri: str = "http://localhost:8000/api/connectors/quickbooks/callback"
     quickbooks_environment: str = "sandbox"  # sandbox or production
 
-    # NetSuite. Values come from an Integration record inside a NetSuite account.
-    netsuite_client_id: str = ""
-    netsuite_client_secret: str = ""
-    netsuite_redirect_uri: str = "http://localhost:8000/api/connectors/netsuite/callback"
 
-    # Zoom. From an app created at marketplace.zoom.us
+    # Zoom. From a General app on marketplace.zoom.us, User-managed.
+    # The redirect URL must match the app's own exactly. Zoom refuses a
+    # localhost one, so on a development machine this is a tunnel's address
+    # and changes whenever the tunnel is restarted.
     zoom_client_id: str = ""
     zoom_client_secret: str = ""
-    zoom_redirect_uri: str = "http://localhost:8000/api/connectors/zoom/callback"
+    zoom_redirect_uri: str = "http://localhost:8001/api/connectors/zoom/callback"
 
     # Google Meet. From an OAuth client in a Google Cloud project
     google_client_id: str = ""
     google_client_secret: str = ""
     google_redirect_uri: str = "http://localhost:8000/api/connectors/google_meet/callback"
-
-    # Microsoft Teams. From an Azure app registration, with admin consent
-    teams_client_id: str = ""
-    teams_client_secret: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -155,21 +150,12 @@ class Settings(BaseSettings):
         return bool(self.quickbooks_client_id and self.quickbooks_client_secret)
 
     @property
-    def netsuite_configured(self) -> bool:
-        """Whether a NetSuite integration record has been set up in .env."""
-        return bool(self.netsuite_client_id and self.netsuite_client_secret)
-
-    @property
     def zoom_configured(self) -> bool:
         return bool(self.zoom_client_id and self.zoom_client_secret)
 
     @property
     def google_configured(self) -> bool:
         return bool(self.google_client_id and self.google_client_secret)
-
-    @property
-    def teams_configured(self) -> bool:
-        return bool(self.teams_client_id and self.teams_client_secret)
 
     @property
     def max_upload_bytes(self) -> int:

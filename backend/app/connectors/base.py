@@ -50,6 +50,19 @@ class ConnectorError(RuntimeError):
     """Something the provider said no to, phrased for a person."""
 
 
+class NotOnThisPlan(ConnectorError):
+    """The account works; its plan does not stretch to this one thing.
+
+    Kept apart from a broken connection because the remedy differs and so
+    does the damage. A broken connection has to be reconnected. This one is
+    perfectly good for everything else — and treating the two alike is how a
+    free Zoom, which can *never* list cloud recordings, gets marked broken
+    the first time anybody presses Sync, and then cannot book a meeting
+    either. Booking is the one thing it could always do, and the thing the
+    whole recording chain depends on.
+    """
+
+
 @dataclass
 class TokenSet:
     access_token: str
