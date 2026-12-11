@@ -101,6 +101,11 @@ services:
       - key: QUICKBOOKS_ENVIRONMENT
         value: sandbox
 
+      # Zoom. Unlike a development machine, this service has a permanent
+      # HTTPS address, so ZOOM_REDIRECT_URI is set once here and once in the
+      # Zoom app, and no tunnel is needed. It must match the app's own
+      # redirect URL exactly:
+      #   https://<this-service>.onrender.com/api/connectors/zoom/callback
       - key: ZOOM_CLIENT_ID
         sync: false
       - key: ZOOM_CLIENT_SECRET
@@ -113,15 +118,4 @@ services:
       - key: GOOGLE_CLIENT_SECRET
         sync: false
       - key: GOOGLE_REDIRECT_URI
-        sync: false
-
-      - key: TEAMS_CLIENT_ID
-        sync: false
-      - key: TEAMS_CLIENT_SECRET
-        sync: false
-
-      # NetSuite client id and secret are deliberately absent: that integration
-      # lives inside each customer's own NetSuite account, so they supply their
-      # own keys and we store them encrypted per organisation.
-      - key: NETSUITE_REDIRECT_URI
         sync: false
